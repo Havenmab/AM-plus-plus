@@ -16,7 +16,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
       - name: Fetch models
         run: |
           curl -sSL -o app/src/main/assets/logmel.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/logmel.onnx'

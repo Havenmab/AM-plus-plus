@@ -152,9 +152,11 @@ class MainActivity : Activity() {
                 val mix: ShortArray
                 val note: String
                 if (useWsola) {
-                    val stretched = Wsola.stretch(pcmB, speed)
-                    mix = Mixer.render(pcmA, 0.0, stretched, bStartOrig * speed, leadIn, transSec, 1.0, true)
-                    note = "WSOLA ×" + String.format("%.3f", speed)
+                    // WSOLA factor = output length / input length = bpmB / bpmA.
+                    val factor = (tb.bpm / ta.bpm).coerceIn(0.8, 1.25)
+                    val stretched = Wsola.stretch(pcmB, factor)
+                    mix = Mixer.render(pcmA, 0.0, stretched, bStartOrig * factor, leadIn, transSec, 1.0, true)
+                    note = "WSOLA ×" + String.format("%.3f", factor)
                 } else {
                     mix = Mixer.render(pcmA, 0.0, pcmB, bStartOrig, leadIn, transSec, speed, true)
                     note = "重采样 ×" + String.format("%.3f", speed)

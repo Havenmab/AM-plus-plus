@@ -30,8 +30,12 @@ object Mixer {
         val out = ShortArray(outFrames * 2)
         var aPhase = aStartSec * SR
         var bPhase = bStartSec * SR
-        var hpA = 0f; var hpPrevA = 0f; var hpCoefA = 0.995f
-        var lpB = 0f; var lpCoefB = 0.02f
+        // per-channel filter state (sharing these across L/R smears the image and dulls the sound)
+        var hpL = 0f; var hpPrevL = 0f
+        var hpR = 0f; var hpPrevR = 0f
+        var lpL = 0f; var lpR = 0f
+        var hpCoefA = 0.995f
+        var lpCoefB = 0.02f
 
         for (i in 0 until outFrames) {
             val t = i.toDouble() / SR
@@ -57,17 +61,17 @@ object Mixer {
             var l = aL; var r = aR
             if (bassSwap) {
                 // A loses its low end as B comes in (one-pole highpass, cutoff rising).
-                val cutA = 20.0 + 800.0 * inTrans
-                hpCoefA = (1.0 - 2.0 * PI * cutA / SR).toFloat().coerceIn(0.5f, 0.999f)
-                val yA = hpCoefA * (hpA + l - hpPrevA)
-                hpPrevA = l; hpA = yA
-                l = yA; r = hpCoefA * (hpA + r - hpPrevA); hpA = l
+                val cutA = 20.0 + 240.0 * inTrans
+                hpCoefA = (1.0 - 2.0 * PI * cutA / SR).toFloat().coerceIn(0.90f, 0.999f)
+                val yL = hpCoefA * (hpL + l - hpPrevL)
+                hpPrevL = l; hpL = yL; l = yL
+                val yR = hpCoefA * (hpR + r - hpPrevR)
+                hpPrevR = r; hpR = yR; r = yR
                 // B opens up from a low-passed entry.
-                val cutB = 200.0 + (22000.0 - 200.0) * inTrans
-                lpCoefB = (1.0 - kotlin.math.exp(-2.0 * PI * cutB / SR)).toFloat()
-                lpB += lpCoefB * (bL - lpB); val bLf = lpB
-                lpB += lpCoefB * (bR - lpB); val bRf = lpB
-                bL = bLf; bR = bRf
+                val cutB = 400.0 + (20000.0 - 400.0) * inTrans
+                lpCoefB = (1.0 - kotlin.math.exp(-2.0 * PI * cutB / SR)).toFloat().coerceIn(0.01f, 1f)
+                lpL += lpCoefB * (bL - lpL); bL = lpL
+                lpR += lpCoefB * (bR - lpR); bR = lpR
             }
 
             out[i * 2] = pack(l + bL)

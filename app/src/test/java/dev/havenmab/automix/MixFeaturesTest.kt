@@ -7,7 +7,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class MixFeaturesTest {
-    private const val RATE = MixFeatures.SAMPLE_RATE
+    private val RATE = MixFeatures.SAMPLE_RATE
 
     fun run() {
         val tests = listOf(::detectsVocalBars, ::groupsBeatPulses, ::estimatesMajorAndMinor, ::handlesSilence)

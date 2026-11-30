@@ -28,7 +28,7 @@ class MainActivity : Activity() {
 
     private lateinit var log: TextView
     private lateinit var btnPlay: Button
-    private lateinit var pitchPreservingBox: CheckBox
+    private lateinit var tempoSyncBox: CheckBox
     private lateinit var bassBox: CheckBox
     private val io = Executors.newSingleThreadExecutor()
     private var track: AudioTrack? = null
@@ -51,8 +51,8 @@ class MainActivity : Activity() {
         row1.addView(pickA, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row1.addView(pickB, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
-        pitchPreservingBox = CheckBox(this).apply {
-            text = "变速不变调（相位声码器）"
+        tempoSyncBox = CheckBox(this).apply {
+            text = "同步节拍（保持原调）"
             isChecked = true
         }
         bassBox = CheckBox(this).apply {
@@ -64,7 +64,7 @@ class MainActivity : Activity() {
         val stop = Button(this).apply { text = "停止" }
         btnPlay = play
 
-        listOf(title, log, row1, pitchPreservingBox, bassBox, analyze, play, stop).forEach {
+        listOf(title, log, row1, tempoSyncBox, bassBox, analyze, play, stop).forEach {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -73,6 +73,12 @@ class MainActivity : Activity() {
         analyze.setOnClickListener { analyzeAll() }
         play.setOnClickListener { playTransition() }
         stop.setOnClickListener { stopPlayback() }
+        tempoSyncBox.setOnCheckedChangeListener { _, _ ->
+            val current = transition ?: return@setOnCheckedChangeListener
+            stopPlayback()
+            val plan = setTransition(current.a, current.b)
+            log.text = planSummary(plan) + "\n" + plan.reason
+        }
     }
 
     private fun pick(code: Int) {
@@ -117,23 +123,15 @@ class MainActivity : Activity() {
                 val model = BeatModel(this)
                 val ta = analyzeOne(ua, model)
                 val tb = analyzeOne(ub, model)
-                val plan = if (ta.features.bpm > 0 && tb.features.bpm > 0) {
-                    MixPlanner.plan(ta.features, tb.features)
-                } else null
                 val dt = (System.currentTimeMillis() - t0) / 1000.0
                 runOnUiThread {
                     if (revision != analysisRevision) return@runOnUiThread
+                    val plan = if (ta.features.bpm > 0 && tb.features.bpm > 0 &&
+                        ta.features.durationSec > 0 && tb.features.durationSec > 0
+                    ) setTransition(ta, tb) else null
                     log.text = trackSummary("A", ta.features) + "\n" + trackSummary("B", tb.features) +
                         String.format("\n分析耗时 %.1f s", dt) +
-                        (if (plan == null) "\n节拍检测失败" else String.format(
-                            "\nA %.2fs 切出 · B %.2fs 切入\n%s", plan.transitionStartSec, plan.bStartSec, plan.reason
-                        ))
-                    if (plan != null) {
-                        transition = Transition(ta, tb, plan)
-                        bassBox.isChecked = plan.bassHandoffAt != null
-                        btnPlay.text = "试听过渡（${plan.transitionBars} 小节）"
-                        btnPlay.isEnabled = true
-                    }
+                        (if (plan == null) "\n节拍检测失败" else "\n" + planSummary(plan) + "\n" + plan.reason)
                 }
             } catch (t: Throwable) {
                 val msg = t.message ?: t.javaClass.simpleName
@@ -148,8 +146,24 @@ class MainActivity : Activity() {
         val durationSec = mono.size.toDouble() / MixFeatures.SAMPLE_RATE
         val features = MixFeatures.analyze(mono)
         val bars = MixFeatures.aggregateBars(features.frames, res.beats, res.downbeats, durationSec)
-        return Track(uri, MixPlanner.Track(res.bpm, res.beats, res.downbeats, bars, features.key, durationSec))
+        return Track(uri, MixPlanner.Track(
+            res.bpm, res.beats, res.downbeats, bars, features.key, durationSec, MixFeatures.firstAudibleSec(mono)
+        ))
     }
+
+    private fun setTransition(a: Track, b: Track): MixPlan {
+        val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked)
+        transition = Transition(a, b, plan)
+        bassBox.isChecked = plan.bassHandoffAt != null
+        btnPlay.text = "试听过渡"
+        btnPlay.isEnabled = true
+        return plan
+    }
+
+    private fun planSummary(plan: MixPlan): String = String.format(
+        "A %.2f 秒开始淡出 · B 前奏从 %.2f 秒读入\n%d 小节 · %.2f 秒 · 速度 ×%.3f",
+        plan.transitionStartSec, plan.bSourceStartSec, plan.transitionBars, plan.transitionDurationSec, plan.tempoRatio
+    )
 
     private fun trackSummary(label: String, features: MixPlanner.Track): String = String.format(
         "%s · %.1f s · %.1f BPM · 首拍 %.2fs",
@@ -160,37 +174,30 @@ class MainActivity : Activity() {
         val (ta, tb, plan) = transition ?: return
         stopPlayback()
         val revision = playbackRevision
-        val preservePitch = pitchPreservingBox.isChecked
         val handoff = if (bassBox.isChecked) plan.bassHandoffAt ?: 0.5 else null
         val bassNote = when {
             handoff == plan.bassHandoffAt -> ""
             handoff == null -> " · 已手动关闭低频交接"
             else -> " · 已手动开启低频交接"
         }
-        log.text = if (preservePitch) "渲染过渡（相位声码器）…" else "渲染过渡（重采样）…"
+        log.text = "渲染过渡…\n" + planSummary(plan)
         io.execute {
             try {
                 val t0 = System.currentTimeMillis()
                 val transSec = plan.transitionDurationSec
                 val leadIn = minOf(2.0, plan.transitionStartSec)
                 val speed = plan.tempoRatio
-                val tailSec = ((tb.features.durationSec - plan.bStartSec) / speed - transSec).coerceIn(0.0, 1.0)
+                val bStart = plan.bSourceStartSec
+                val tailSec = ((tb.features.durationSec - bStart) / speed - transSec).coerceIn(0.0, 1.0)
                 val pcmA = decodeWindow(ta.uri, plan.transitionStartSec - leadIn, leadIn + transSec + 0.1)
                 // 给分析窗留少量前后文，减少 B 切入点附近的边界影响。
-                val bDecodeStart = if (preservePitch) (plan.bStartSec - 0.15).coerceAtLeast(0.0) else plan.bStartSec
-                val bOffset = plan.bStartSec - bDecodeStart
-                val pcmB = decodeWindow(tb.uri, bDecodeStart, bOffset + (transSec + tailSec) * speed + 0.15)
+                val bDecodeStart = (bStart - 0.15).coerceAtLeast(0.0)
+                val pcmB = decodeWindow(tb.uri, bDecodeStart, bStart - bDecodeStart + (transSec + tailSec) * speed + 0.15)
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
-                // 变速比是 B 的读取速率，声码器用其倒数作为时长倍率。
-                val factor = 1.0 / speed
-                val bAudio = if (preservePitch) Wsola.stretch(pcmB, factor) else pcmB
                 val mix = Mixer.render(
-                    pcmA, 0.0, bAudio, if (preservePitch) bOffset * factor else bOffset,
-                    leadIn, transSec, if (preservePitch) 1.0 else speed, plan.curve, handoff, tailSec
+                    pcmA, 0.0, pcmB, bStart, leadIn, transSec, speed, plan.curve, handoff, tailSec,
+                    bPcmStartSec = bDecodeStart
                 )
-                val note = if (preservePitch) {
-                    String.format("相位声码器 ×%.3f", factor)
-                } else String.format("重采样 ×%.3f", speed)
                 val renderMs = System.currentTimeMillis() - t0
 
                 val at = AudioTrack.Builder()
@@ -218,10 +225,7 @@ class MainActivity : Activity() {
                     track = at
                     try {
                         at.play()
-                        log.text = String.format(
-                            "%s · %d 小节 · %.2fs · 渲染 %d ms%s\n%s",
-                            note, plan.transitionBars, transSec, renderMs, bassNote, plan.reason
-                        )
+                        log.text = planSummary(plan) + String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
                         log.postDelayed({ if (track === at) stopPlayback() }, ((leadIn + transSec + tailSec + 0.2) * 1000).toLong())
                     } catch (t: Throwable) {
                         stopPlayback()

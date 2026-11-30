@@ -10,23 +10,26 @@ object Mixer {
 
     const val SR = 44100
 
+    /** bSourceStartSec 为歌曲时间，bPcmStartSec 为解码窗口第一帧对应的歌曲时间。 */
     fun render(
         a: AudioDecoder.Pcm,
         aStartSec: Double,
         b: AudioDecoder.Pcm,
-        bStartSec: Double,
+        bSourceStartSec: Double,
         leadInSec: Double,
         transSec: Double,
-        ratio: Double,
+        tempoRatio: Double,
         curve: MixCurve,
         bassHandoffAt: Double?,
-        tailSec: Double = 1.0
+        tailSec: Double = 1.0,
+        bPcmStartSec: Double = 0.0
     ): ShortArray {
+        val bAudio = Wsola.stretch(b, 1.0 / tempoRatio)
         val total = leadInSec + transSec + tailSec
         val outFrames = (total * SR).toInt()
         val out = ShortArray(outFrames * 2)
         var aPhase = aStartSec * SR
-        var bPhase = bStartSec * SR
+        var bPhase = (bSourceStartSec - bPcmStartSec) * SR / tempoRatio
         val lowPass = (1.0 - exp(-2.0 * PI * 200.0 / SR)).toFloat()
         val handoffStart = (bassHandoffAt?.minus(0.125) ?: 0.0).coerceAtLeast(0.0)
         val handoffEnd = (bassHandoffAt?.plus(0.125) ?: 1.0).coerceAtMost(1.0)
@@ -51,9 +54,9 @@ object Mixer {
 
             var bL = 0f; var bR = 0f
             if (t >= leadInSec) {
-                bL = sample(b, bPhase, 0)
-                bR = sample(b, bPhase, 1)
-                bPhase += ratio
+                bL = sample(bAudio, bPhase, 0)
+                bR = sample(bAudio, bPhase, 1)
+                bPhase += 1.0
             }
 
             if (bassHandoffAt != null) {
@@ -88,7 +91,7 @@ object Mixer {
     }
 
     private fun pack(v: Float): Short {
-        // plain clamp: tanh colouring adds audible distortion at normal levels
+        // 直接限幅，避免在正常电平下改变音色。
         return (v.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
     }
 }

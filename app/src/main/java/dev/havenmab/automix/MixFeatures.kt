@@ -42,6 +42,21 @@ object MixFeatures {
     private val majorProfile = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
     private val minorProfile = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
+    fun firstAudibleSec(mono: FloatArray): Double {
+        // 用 10 毫秒的 PCM 窗找片头有效音频。阈值固定在 -60 dBFS，保留安静的前奏。
+        val block = SAMPLE_RATE / 100
+        for (start in mono.indices step block) {
+            val end = minOf(start + block, mono.size)
+            var squares = 0.0
+            for (i in start until end) squares += mono[i].toDouble() * mono[i]
+            if (squares >= (end - start) * 1e-6) {
+                val time = start.toDouble() / SAMPLE_RATE
+                return if (time < 0.05) 0.0 else time
+            }
+        }
+        return 0.0
+    }
+
     fun analyze(mono: FloatArray): Analysis {
         val frames = ArrayList<Frame>()
         val real = DoubleArray(FRAME)

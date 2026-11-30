@@ -9,6 +9,16 @@ import kotlin.random.Random
 class MixFeaturesTest {
     private val RATE = MixFeatures.SAMPLE_RATE
 
+    @Test
+    fun findsIntroBeforeAnyBeatAndKeepsQuietAudio() {
+        val intro = FloatArray(RATE) { i -> tone(i, 220.0, 0.003) }
+        check(MixFeatures.firstAudibleSec(intro) == 0.0)
+        val silence = FloatArray(RATE / 2)
+        val start = MixFeatures.firstAudibleSec(silence + intro)
+        check(start in 0.49..0.50) { start }
+        check(MixFeatures.firstAudibleSec(silence) == 0.0)
+    }
+
     fun run() {
         val tests = listOf(::detectsVocalBars, ::groupsBeatPulses, ::estimatesMajorAndMinor, ::handlesSilence)
         tests.forEach { it() }

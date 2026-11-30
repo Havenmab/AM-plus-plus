@@ -4,7 +4,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 object MixFeatures {
@@ -39,9 +38,7 @@ object MixFeatures {
     data class Analysis(val frames: List<Frame>, val key: Key?)
 
     private val window = DoubleArray(FRAME) { 0.5 - 0.5 * cos(2.0 * PI * it / FRAME) }
-    private val reverse = IntArray(FRAME) { Integer.reverse(it) ushr Integer.numberOfLeadingZeros(FRAME - 1) }
-    private val fftCos = DoubleArray(FRAME / 2) { cos(2.0 * PI * it / FRAME) }
-    private val fftSin = DoubleArray(FRAME / 2) { -sin(2.0 * PI * it / FRAME) }
+    private val fft = Radix2Fft(FRAME)
     private val majorProfile = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
     private val minorProfile = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
@@ -62,9 +59,9 @@ object MixFeatures {
             for (i in 0 until FRAME) {
                 val sample = if (i < count) mono[offset + i].toDouble() else 0.0
                 squares += sample * sample
-                real[reverse[i]] = sample * window[i]
+                real[fft.reversedIndex(i)] = sample * window[i]
             }
-            fft(real, imaginary)
+            fft.transformBitReversed(real, imaginary)
             var flux = 0.0
             var total = 0.0
             var peak = 0.0
@@ -149,28 +146,6 @@ object MixFeatures {
 
     internal fun timingPoints(times: FloatArray, durationSec: Double): List<Double> =
         times.map { it.toDouble() }.filter { it >= 0.0 && it < durationSec }.distinct().sorted()
-
-    private fun fft(real: DoubleArray, imaginary: DoubleArray) {
-        var width = 2
-        while (width <= FRAME) {
-            val half = width / 2
-            val stride = FRAME / width
-            for (start in 0 until FRAME step width) {
-                for (j in 0 until half) {
-                    val lo = start + j
-                    val hi = lo + half
-                    val twiddle = j * stride
-                    val r = real[hi] * fftCos[twiddle] - imaginary[hi] * fftSin[twiddle]
-                    val i = real[hi] * fftSin[twiddle] + imaginary[hi] * fftCos[twiddle]
-                    real[hi] = real[lo] - r
-                    imaginary[hi] = imaginary[lo] - i
-                    real[lo] += r
-                    imaginary[lo] += i
-                }
-            }
-            width *= 2
-        }
-    }
 
     private fun accumulateChroma(
         power: DoubleArray, total: Double, maxPower: Double, frameChroma: DoubleArray, chroma: DoubleArray

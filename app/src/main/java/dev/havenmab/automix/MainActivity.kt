@@ -28,7 +28,7 @@ class MainActivity : Activity() {
 
     private lateinit var log: TextView
     private lateinit var btnPlay: Button
-    private lateinit var wsolaBox: CheckBox
+    private lateinit var pitchPreservingBox: CheckBox
     private lateinit var bassBox: CheckBox
     private val io = Executors.newSingleThreadExecutor()
     private var track: AudioTrack? = null
@@ -51,8 +51,8 @@ class MainActivity : Activity() {
         row1.addView(pickA, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row1.addView(pickB, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
-        wsolaBox = CheckBox(this).apply {
-            text = "变速不变调（WSOLA）"
+        pitchPreservingBox = CheckBox(this).apply {
+            text = "变速不变调（相位声码器）"
             isChecked = true
         }
         bassBox = CheckBox(this).apply {
@@ -64,7 +64,7 @@ class MainActivity : Activity() {
         val stop = Button(this).apply { text = "停止" }
         btnPlay = play
 
-        listOf(title, log, row1, wsolaBox, bassBox, analyze, play, stop).forEach {
+        listOf(title, log, row1, pitchPreservingBox, bassBox, analyze, play, stop).forEach {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -160,14 +160,14 @@ class MainActivity : Activity() {
         val (ta, tb, plan) = transition ?: return
         stopPlayback()
         val revision = playbackRevision
-        val useWsola = wsolaBox.isChecked
+        val preservePitch = pitchPreservingBox.isChecked
         val handoff = if (bassBox.isChecked) plan.bassHandoffAt ?: 0.5 else null
         val bassNote = when {
             handoff == plan.bassHandoffAt -> ""
             handoff == null -> " · 已手动关闭低频交接"
             else -> " · 已手动开启低频交接"
         }
-        log.text = if (useWsola) "渲染过渡（WSOLA）…" else "渲染过渡（重采样）…"
+        log.text = if (preservePitch) "渲染过渡（相位声码器）…" else "渲染过渡（重采样）…"
         io.execute {
             try {
                 val t0 = System.currentTimeMillis()
@@ -176,21 +176,20 @@ class MainActivity : Activity() {
                 val speed = plan.tempoRatio
                 val tailSec = ((tb.features.durationSec - plan.bStartSec) / speed - transSec).coerceIn(0.0, 1.0)
                 val pcmA = decodeWindow(ta.uri, plan.transitionStartSec - leadIn, leadIn + transSec + 0.1)
-                // 给 WSOLA 留少量前后文，保留 B 切入时的鼓点。
-                val bDecodeStart = if (useWsola) (plan.bStartSec - 0.15).coerceAtLeast(0.0) else plan.bStartSec
+                // 给分析窗留少量前后文，减少 B 切入点附近的边界影响。
+                val bDecodeStart = if (preservePitch) (plan.bStartSec - 0.15).coerceAtLeast(0.0) else plan.bStartSec
                 val bOffset = plan.bStartSec - bDecodeStart
                 val pcmB = decodeWindow(tb.uri, bDecodeStart, bOffset + (transSec + tailSec) * speed + 0.15)
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
-                // 变速比是 B 的读取速率，WSOLA 使用其倒数作为时长倍率。
+                // 变速比是 B 的读取速率，声码器用其倒数作为时长倍率。
                 val factor = 1.0 / speed
-                val bAudio = if (useWsola) Wsola.stretch(pcmB, factor) else pcmB
-                val stretched = bAudio !== pcmB
+                val bAudio = if (preservePitch) Wsola.stretch(pcmB, factor) else pcmB
                 val mix = Mixer.render(
-                    pcmA, 0.0, bAudio, if (stretched) bOffset * factor else bOffset,
-                    leadIn, transSec, if (stretched) 1.0 else speed, plan.curve, handoff, tailSec
+                    pcmA, 0.0, bAudio, if (preservePitch) bOffset * factor else bOffset,
+                    leadIn, transSec, if (preservePitch) 1.0 else speed, plan.curve, handoff, tailSec
                 )
-                val note = if (stretched || (useWsola && speed == 1.0)) {
-                    String.format("WSOLA ×%.3f", factor)
+                val note = if (preservePitch) {
+                    String.format("相位声码器 ×%.3f", factor)
                 } else String.format("重采样 ×%.3f", speed)
                 val renderMs = System.currentTimeMillis() - t0
 

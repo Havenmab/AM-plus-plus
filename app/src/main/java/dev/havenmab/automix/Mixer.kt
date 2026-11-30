@@ -11,6 +11,27 @@ object Mixer {
 
     const val SR = 44100
 
+    internal class Preview(val plan: MixPlan, bDurationSec: Double) {
+        private val speed = if (plan.stretchTarget == StretchTarget.A_ONLY) plan.tempoRatio else 1.0
+        private val leadIn = minOf(2.0, plan.transitionStartSec / speed)
+        private val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
+        private val fadeSec = plan.transitionDurationSec
+        private val tailSec = (bDurationSec - plan.bSourceStartSec - fadeSec).coerceIn(0.0, 1.0)
+
+        // A 用源时间取解码窗口，Mixer 只在映射到拉伸后的 PCM 时除以速率。
+        val aDecodeStartSec = (aLeadStart - 0.15).coerceAtLeast(0.0)
+        val aDecodeDurationSec = plan.transitionStartSec - aDecodeStartSec + fadeSec * speed + 0.15
+        val bDecodeStartSec = plan.bSourceStartSec
+        val bDecodeDurationSec = fadeSec + tailSec
+
+        fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double?): ShortArray =
+            Mixer.render(
+                a, aLeadStart - aDecodeStartSec - plan.alignOffsetSec, b, bDecodeStartSec,
+                leadIn, fadeSec, speed, plan.curve, bassHandoffAt, tailSec,
+                bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec
+            )
+    }
+
     /** aStartSec 是应用对齐偏移前、A 相对解码窗口的试听起点。 */
     fun render(
         a: AudioDecoder.Pcm,

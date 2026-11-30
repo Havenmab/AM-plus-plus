@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -147,7 +148,8 @@ class MainActivity : Activity() {
         val features = MixFeatures.analyze(mono)
         val bars = MixFeatures.aggregateBars(features.frames, res.beats, res.downbeats, durationSec)
         return Track(uri, MixPlanner.Track(
-            res.bpm, res.beats, res.downbeats, bars, features.key, durationSec, MixFeatures.firstAudibleSec(mono)
+            res.bpm, res.beats, res.downbeats, bars, features.key, durationSec,
+            MixFeatures.firstAudibleSec(mono), MixFeatures.rmsWindows(mono)
         ))
     }
 
@@ -160,10 +162,16 @@ class MainActivity : Activity() {
         return plan
     }
 
-    private fun planSummary(plan: MixPlan): String = String.format(
-        "A %.2f 秒开始淡出 · B 从 %.2f 秒原速读入\n%d 小节 · %.2f 秒 · A 速度 ×%.3f",
-        plan.transitionStartSec, plan.bSourceStartSec, plan.transitionBars, plan.transitionDurationSec, plan.tempoRatio
-    )
+    private fun planSummary(plan: MixPlan): String {
+        val vocalB = plan.vocalStartBSec?.let { String.format(Locale.ROOT, "%.2fs", it) } ?: "—"
+        return String.format(
+            Locale.ROOT,
+            "A 开始淡出 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
+                "plan: start=%.2fs dur=%.2fs bars=%d aRms=%.1fdB bRms=%.1fdB vocalB=%s",
+            plan.bSourceStartSec, plan.tempoRatio, plan.transitionStartSec, plan.transitionDurationSec,
+            plan.transitionBars, plan.aRmsDb, plan.bRmsDb, vocalB
+        )
+    }
 
     private fun trackSummary(label: String, features: MixPlanner.Track): String = String.format(
         "%s · %.1f s · %.1f BPM · 首拍 %.2fs",
@@ -184,23 +192,11 @@ class MainActivity : Activity() {
         io.execute {
             try {
                 val t0 = System.currentTimeMillis()
-                val transSec = plan.transitionDurationSec
-                val speed = plan.tempoRatio
-                val leadIn = minOf(2.0, plan.transitionStartSec / speed)
-                val bStart = plan.bSourceStartSec
-                val tailSec = (tb.features.durationSec - bStart - transSec).coerceIn(0.0, 1.0)
-                val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
-                // 给 A 的分析窗留前后文，B 直接读入原速采样。
-                val aDecodeStart = (aLeadStart - 0.15).coerceAtLeast(0.0)
-                val aDuration = aLeadStart - aDecodeStart + (leadIn + transSec) * speed + 0.15
-                val pcmA = decodeWindow(ta.uri, aDecodeStart, aDuration)
-                val pcmB = decodeWindow(tb.uri, bStart, transSec + tailSec)
+                val preview = Mixer.Preview(plan, tb.features.durationSec)
+                val pcmA = decodeWindow(ta.uri, preview.aDecodeStartSec, preview.aDecodeDurationSec)
+                val pcmB = decodeWindow(tb.uri, preview.bDecodeStartSec, preview.bDecodeDurationSec)
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
-                val mix = Mixer.render(
-                    pcmA, aLeadStart - aDecodeStart - plan.alignOffsetSec, pcmB, bStart,
-                    leadIn, transSec, speed, plan.curve, handoff, tailSec, bPcmStartSec = bStart,
-                    stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec
-                )
+                val mix = preview.render(pcmA, pcmB, handoff)
                 val renderMs = System.currentTimeMillis() - t0
 
                 val at = AudioTrack.Builder()
@@ -229,7 +225,8 @@ class MainActivity : Activity() {
                     try {
                         at.play()
                         log.text = planSummary(plan) + String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
-                        log.postDelayed({ if (track === at) stopPlayback() }, ((leadIn + transSec + tailSec + 0.2) * 1000).toLong())
+                        val playbackMs = mix.size * 500L / Mixer.SR
+                        log.postDelayed({ if (track === at) stopPlayback() }, playbackMs + 200)
                     } catch (t: Throwable) {
                         stopPlayback()
                         log.text = "播放失败：" + (t.message ?: t.javaClass.simpleName)

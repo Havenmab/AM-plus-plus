@@ -103,12 +103,53 @@ class MixPlannerTest {
     }
 
     @Test
-    fun trimsTwoBarFadeToVeryShortIntro() {
+    fun keepsTwoBarsWhenIntroIsShorterThanTheFade() {
         val a = track()
         val b = track().copy(bars = listOf(MixFeatures.Bar(0.75, 4.0, 0.3, 0.0, 0.8, 0.1, true)))
+            .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
         check(plan.transitionBars == 2 && plan.bSourceStartSec == 0.0)
-        check(abs(plan.transitionDurationSec - 0.60) < 1e-9 && "intro 过短" in plan.reason)
+        check(plan.transitionDurationSec >= 4.0 && "放宽人声限制" in plan.reason)
+    }
+
+    @Test
+    fun movesTheFadeBeforeThreeSecondsOfSilentA() {
+        val a = track(duration = 20.0, vocals = { it == 7 }).withAudio(0.0, 17.0)
+        val b = track(duration = 4.0).withAudio(0.0, 4.0)
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars >= 2 && plan.transitionDurationSec >= 4.0) { plan }
+        check(plan.transitionStartSec + plan.transitionDurationSec * plan.tempoRatio <= 17.05) { plan }
+        check(plan.aRmsDb > -45.0 && plan.bRmsDb > -45.0 && "静音尾部" in plan.reason) { plan }
+    }
+
+    @Test
+    fun crossesEndOfSilentIntroWhenTheVocalDeadlineCannotFitTwoBars() {
+        val a = track(duration = 20.0).withAudio(0.0, 20.0)
+        val b = track(duration = 20.0, vocals = { it >= 4 }).withAudio(6.0, 20.0)
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars >= 2 && plan.transitionDurationSec >= 4.0) { plan }
+        check(plan.bSourceStartSec in 5.65..6.0 && plan.bRmsDb > -45.0) { plan }
+        check(plan.vocalStartBSec == 8.0 && "B 前奏为静音，过渡覆盖静音段" in plan.reason) { plan }
+    }
+
+    @Test
+    fun skipsQuietIntroWhenThereIsRoomBeforeVocals() {
+        val a = track(duration = 20.0).withAudio(0.0, 20.0)
+        val b = track(duration = 20.0, vocals = { it >= 6 }).withAudio(6.0, 20.0)
+            .copy(firstAudibleSec = 0.0)
+        val plan = MixPlanner.plan(a, b)
+        check(plan.bSourceStartSec in 5.95..6.05 && plan.bRmsDb > -45.0) { plan }
+        check(plan.bSourceStartSec + plan.transitionDurationSec <= 11.85 + 1e-9) { plan }
+    }
+
+    @Test
+    fun keepsTwoBarsWhenVocalMarginWouldReduceFadeToZero() {
+        val a = track()
+        val b = track().copy(bars = listOf(MixFeatures.Bar(0.1, 64.0, 0.3, 0.0, 0.8, 0.1, true)))
+            .withAudio(0.0, 64.0)
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars == 2 && plan.transitionDurationSec >= 4.0) { plan }
+        check(plan.vocalStartBSec == 0.1 && "放宽人声限制" in plan.reason) { plan }
     }
 
     @Test
@@ -193,5 +234,14 @@ class MixPlannerTest {
             )
         }
         return MixPlanner.Track(bpm, beats, downbeats, bars, key, duration)
+    }
+
+    private fun MixPlanner.Track.withAudio(from: Double, to: Double): MixPlanner.Track {
+        val sampleRate = MixFeatures.SAMPLE_RATE
+        val pcm = FloatArray((durationSec * sampleRate).toInt()) { i ->
+            val time = i.toDouble() / sampleRate
+            if (time >= from && time < to) 0.2f else 0f
+        }
+        return copy(firstAudibleSec = MixFeatures.firstAudibleSec(pcm), rmsWindows = MixFeatures.rmsWindows(pcm))
     }
 }

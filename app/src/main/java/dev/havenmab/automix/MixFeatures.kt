@@ -37,6 +37,19 @@ object MixFeatures {
 
     data class Analysis(val frames: List<Frame>, val key: Key?)
 
+    data class RmsWindow(val startSec: Double, val endSec: Double, val rms: Double)
+
+    fun rmsWindows(mono: FloatArray): List<RmsWindow> = buildList {
+        // 短窗能分辨小节内部的静音，也便于比较两首歌在同一输出时刻的电平。
+        val block = SAMPLE_RATE / 20
+        for (start in mono.indices step block) {
+            val end = minOf(start + block, mono.size)
+            var squares = 0.0
+            for (i in start until end) squares += mono[i].toDouble() * mono[i]
+            add(RmsWindow(start.toDouble() / SAMPLE_RATE, end.toDouble() / SAMPLE_RATE, sqrt(squares / (end - start))))
+        }
+    }
+
     private val window = DoubleArray(FRAME) { 0.5 - 0.5 * cos(2.0 * PI * it / FRAME) }
     private val fft = Radix2Fft(FRAME)
     private val majorProfile = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)

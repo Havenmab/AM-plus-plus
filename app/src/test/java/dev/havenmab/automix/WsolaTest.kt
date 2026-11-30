@@ -130,6 +130,49 @@ class WsolaTest {
         assertArrayEquals(input.samples, Wsola.stretch(input, Double.NaN).samples, 0f)
     }
 
+    @Test
+    fun preservesClickTrainTimingPeaksAndCrestFactor() {
+        val clicks = IntArray(6) { sampleRate / 7 + it * sampleRate / 2 }
+        val samples = FloatArray(3 * sampleRate * 2)
+        for ((i, click) in clicks.withIndex()) {
+            samples[2 * click] = 0.7f + i * 0.03f
+            samples[2 * click + 1] = -samples[2 * click]
+        }
+        val input = AudioDecoder.Pcm(samples, sampleRate, 2)
+        assertArrayEquals(clicks, SpectralOnsets.find(input))
+        for (factor in listOf(0.9, 1.1)) {
+            val output = Wsola.stretch(input, factor)
+            for (click in clicks) {
+                val expected = (click * factor).roundToInt()
+                val search = (expected - sampleRate / 100)..(expected + sampleRate / 100)
+                val actual = search.maxBy { abs(output.samples[2 * it]) }
+                assertTrue("倍率 $factor，脉冲偏差 ${actual - expected} 个采样", abs(actual - expected) < sampleRate * 0.005)
+                assertTrue(abs(output.samples[2 * actual]) > 0.85 * samples[2 * click])
+                assertEquals(-output.samples[2 * actual], output.samples[2 * actual + 1], 1e-6f)
+            }
+            assertTrue(crestFactor(output.samples) > 0.85 * crestFactor(samples))
+        }
+    }
+
+    @Test
+    fun keepsThePreviousPhaseVocoderOutputOnASustainedSine() {
+        val input = sine()
+        assertTrue(SpectralOnsets.find(input).isEmpty())
+        val checkpoints = intArrayOf(41, 513, 2467, 9001, 17821, 34567, 39301)
+        // 来自加入起音保护前的声码器，覆盖首尾及窗内的不同相位。
+        val before = listOf(
+            floatArrayOf(0.266397655f, 0.351332277f, -0.343919367f, -0.461879998f, -0.461876899f, -0.311811239f, 0.355608791f),
+            floatArrayOf(0.215702295f, 0.330634743f, -0.312327743f, -0.476285666f, -0.476289392f, -0.343436360f, 0.323873699f)
+        )
+        for ((i, factor) in listOf(0.9, 1.1).withIndex()) {
+            val output = Wsola.stretch(input, factor).samples
+            val measured = FloatArray(checkpoints.size) { output[checkpoints[it]] }
+            assertArrayEquals(before[i], measured, 2e-6f)
+        }
+    }
+
+    private fun crestFactor(samples: FloatArray): Double = samples.maxOf { abs(it) } / rms(samples, 0, samples.size)
+
     private fun sine(
         frames: Int = sampleRate, channels: Int = 1, rightPolarity: Int = 1
     ): AudioDecoder.Pcm {

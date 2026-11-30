@@ -175,6 +175,87 @@ class MixerTest {
         check(rms(mix, 3.71, 3.81, channel = 1) < 0.001)
     }
 
+    @Test
+    fun matchesTheIntegratedLufsOfBothTracksInTheRenderedPreview() {
+        val frames = rate * 12
+        fun tone(hz: Int, amplitude: Double) = AudioDecoder.Pcm(FloatArray(2 * frames) { i ->
+            (amplitude * sin(2 * PI * hz * (i / 2) / rate)).toFloat()
+        }, rate, 2)
+        val a = tone(1000, 0.2)
+        val b = tone(2500, 0.05)
+        fun track(pcm: AudioDecoder.Pcm) = MixPlanner.Track(
+            120.0, floatArrayOf(), floatArrayOf(), emptyList(), null, pcm.seconds(),
+            loudness = MixFeatures.loudness(pcm.samples, pcm.channels, rate)
+        )
+        val plan = MixPlanner.plan(track(a), track(b))
+        val preview = Mixer.Preview(plan, b.seconds())
+        val mix = preview.render(a, b, bassHandoffAt = null)
+        fun measure(from: Double, to: Double): Double {
+            val first = (from * rate).roundToInt() * 2
+            val samples = FloatArray(((to - from) * rate).roundToInt() * 2) { mix[first + it] / 32767f }
+            return MixFeatures.loudness(samples, 2, rate).integratedLufs
+        }
+        val end = mix.size.toDouble() / (2 * rate)
+        val difference = measure(0.1, 0.9) - measure(end - 0.9, end - 0.1)
+        check(plan.bGainDb > 8.0 && abs(difference) < 0.5) { "输出响度差 $difference LU，$plan" }
+    }
+
+    @Test
+    fun limiterStartsBeforeAnOvershootAndPreservesTheLastFrame() {
+        val frames = rate / 2
+        val peak = rate / 8
+        val pcm = AudioDecoder.Pcm(FloatArray(2 * frames) { i ->
+            when (i) {
+                2 * peak + 1 -> 1.5f
+                2 * frames - 1 -> -1.5f
+                else -> 0.25f
+            }
+        }, rate, 2)
+        val mix = renderSolo(pcm)
+        check(mix.size == pcm.samples.size)
+        check(mix.maxOf { abs(it.toInt()) } / 32767.0 <= 0.891)
+        check(mix[2 * peak + 1] / 32767.0 in 0.890..0.891 && mix.last() / 32767.0 in -0.891..-0.890)
+        fun leftGain(frame: Int): Double = mix[2 * frame] / (32767.0 * 0.25)
+        val ahead = (0.005 * rate).roundToInt()
+        check(abs(leftGain(peak - ahead - 1) - 1.0) < 0.001)
+        check(leftGain(peak - ahead / 2) in 0.75..0.85)
+        check(leftGain(peak) in 0.59..0.60)
+        check(leftGain(peak + ahead) < leftGain(peak + rate / 10) && leftGain(peak + rate / 10) < 0.9)
+    }
+
+    @Test
+    fun limiterLeavesMinusSixDbfsSineAtUnityAndSoftensTheKnee() {
+        val amplitude = amplitudeGain(-6.0)
+        val pcm = mono(FloatArray(rate) { (amplitude * sin(2 * PI * 1000 * it / rate)).toFloat() })
+        val mix = renderSolo(pcm)
+        for (frame in pcm.samples.indices) {
+            check(mix[2 * frame] == (pcm.samples[frame] * 32767f).toInt().toShort())
+        }
+        val knee = renderSolo(mono(FloatArray(rate / 10) { 0.85f }))
+        check(knee.last() / 32767.0 in 0.83..0.849)
+    }
+
+    @Test
+    fun renderAppliesSlowLoudnessControlBeforePeakLimiting() {
+        val pcm = mono(FloatArray(2 * rate) { frame ->
+            val amplitude = if (frame in (2 * rate / 5) until (8 * rate / 5)) 0.2 else 0.1
+            (amplitude * sin(2 * PI * 1000 * frame / rate)).toFloat()
+        })
+        val original = renderSolo(pcm)
+        val monitored = renderSolo(pcm, -20.0)
+        fun reduction(from: Double, to: Double): Double = db(rms(monitored, from, to) / rms(original, from, to))
+        check(abs(reduction(0.7, 0.8)) < 0.01)
+        check(reduction(0.8, 0.81) in -0.1..0.0)
+        check(reduction(1.09, 1.11) in -2.0..-1.8)
+        check(reduction(1.5, 1.6) in -3.0..-2.6)
+    }
+
+    private fun renderSolo(pcm: AudioDecoder.Pcm, referenceLufs: Double = Double.NEGATIVE_INFINITY): ShortArray =
+        Mixer.render(
+            pcm, 0.0, mono(floatArrayOf()), 0.0, pcm.seconds(), 0.0, 1.0, MixCurve.LINEAR, null, 0.0,
+            preMixLufs = referenceLufs
+        )
+
     private fun crossoverGains(sampleRate: Int, hz: Double): Pair<Double, Double> {
         val crossover = Lr4Crossover(sampleRate)
         var input = 0.0

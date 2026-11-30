@@ -29,7 +29,9 @@ data class MixPlan(
     val aRmsDb: Double = Double.NEGATIVE_INFINITY,
     val bRmsDb: Double = Double.NEGATIVE_INFINITY,
     val vocalStartBSec: Double? = null,
-    val transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE
+    val transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE,
+    val bGainDb: Double = 0.0,
+    val preMixLufs: Double = Double.NEGATIVE_INFINITY
 ) {
     // B 在过渡起点进入。这个位置与 A 共用时间轴。
     val bStartSec: Double get() = transitionStartSec
@@ -47,6 +49,7 @@ object MixPlanner {
     private const val VOCAL_SCORE_THRESHOLD = 0.55
     private const val MIN_FADE_SEC = 1.5
     private const val AUDIBLE_RMS = 0.0056234132519 // -45 dBFS
+    private const val MATCH_TOLERANCE_LU = 0.5
     private const val SILENT_LEAD_SEC = 0.25
     private val lengths = listOf(32, 24, 16, 8, 4)
     private val bridgeLengths = listOf(4, 3)
@@ -59,7 +62,8 @@ object MixPlanner {
         val key: MixFeatures.Key?,
         val durationSec: Double,
         val firstAudibleSec: Double = 0.0,
-        val rmsWindows: List<MixFeatures.RmsWindow> = emptyList()
+        val rmsWindows: List<MixFeatures.RmsWindow> = emptyList(),
+        val loudness: MixFeatures.LoudnessAnalysis? = null
     )
 
     private data class Span(val start: Double, val end: Double)
@@ -198,11 +202,22 @@ object MixPlanner {
         val bSourceStart = selection.bStart
         val aEnd = chosen.start + chosen.seconds * ratio
         val bEnd = bSourceStart + chosen.seconds
+        val aLufs = a.loudness?.integratedLufs ?: Double.NEGATIVE_INFINITY
+        val bLufs = b.loudness?.integratedLufs ?: Double.NEGATIVE_INFINITY
+        val gapLu = aLufs - bLufs
+        val bGainDb = if (gapLu.isFinite() && abs(gapLu) > MATCH_TOLERANCE_LU) gapLu else 0.0
+        val preMixLufs = if (aLufs.isFinite()) aLufs else bLufs
         val aWindowRms = aRms.rms(chosen.start, aEnd)
         val bWindowRms = bRms.rms(bSourceStart, bEnd)
-        val loud = maxOf(aWindowRms, bWindowRms)
-        val quiet = minOf(aWindowRms, bWindowRms)
-        val energyDiffers = loud >= 0.015 && loud >= quiet * 1.8
+        val aWindowLufs = a.loudness?.lufsIn(chosen.start, aEnd)
+        val bWindowLufs = b.loudness?.lufsIn(bSourceStart, bEnd)?.plus(bGainDb)
+        val energyDiffers = if (aWindowLufs != null && bWindowLufs != null) {
+            maxOf(aWindowLufs, bWindowLufs) >= -36.5 && abs(aWindowLufs - bWindowLufs) >= 5.1
+        } else {
+            // 沿用只有 RMS 特征的轨道的曲线选择。
+            val loud = maxOf(aWindowRms, bWindowRms)
+            loud >= 0.015 && loud >= minOf(aWindowRms, bWindowRms) * 1.8
+        }
         val handoff = if (largeGap) null else {
             // 优先用 B 的小节线。缺少小节线时，依次尝试节拍与过渡中点。
             val elapsed = nearestOffset(bGrid.bars, bSourceStart, chosen.seconds)
@@ -249,6 +264,7 @@ object MixPlanner {
                 add(selection.alignment ?: "有声区内缺少可用的对齐拍点")
             }
             if (distance != null) add("五度圈相距 ${distance} 格")
+            if (bGainDb != 0.0) add(String.format(Locale.ROOT, "B 响度增益 %+.1f dB", bGainDb))
             val fade = when {
                 mode == TransitionMode.BRIDGE -> "中高频短等功率交叉"
                 handoff != null -> "中高频等功率交叉"
@@ -263,7 +279,8 @@ object MixPlanner {
         }.joinToString(" · ")
         return MixPlan(
             chosen.start, bSourceStart, chosen.bars, chosen.seconds, ratio, handoff, curve, reason,
-            target, chosen.offset, 20 * log10(aWindowRms), 20 * log10(bWindowRms), vocalStartB, mode
+            target, chosen.offset, 20 * log10(aWindowRms), 20 * log10(bWindowRms), vocalStartB, mode,
+            bGainDb, preMixLufs
         )
     }
 

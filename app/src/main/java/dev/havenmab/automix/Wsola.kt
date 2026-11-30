@@ -1,6 +1,7 @@
 package dev.havenmab.automix
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.round
@@ -10,7 +11,8 @@ import kotlin.math.sin
 /**
  * 相位声码器，以频谱峰的瞬时频率推进相位，并用 identity phase locking
  * 保留同一谱峰附近频点之间的相对相位，减轻逐频点推进造成的音色涂抹。
- * 鼓点等瞬态仍会受窗长影响，可能变软或出现短暂拖尾。
+ * 起音附近重置相位并让重叠窗共用采样偏移，避免把同一个鼓点叠到多个时刻。
+ * 合成仍统一使用 2048 点窗，避免在密集鼓点段切换窗长时引入接缝。
  * 保留原有的 Wsola.stretch 调用入口。
  */
 object Wsola {
@@ -44,12 +46,27 @@ object Wsola {
         val rotationReal = DoubleArray(HALF + 1)
         val rotationImaginary = DoubleArray(HALF + 1)
         val peaks = IntArray(HALF + 1)
+        val onsets = SpectralOnsets.find(pcm)
+        val outputOnsets = IntArray(onsets.size) { (onsets[it] * stretch).roundToInt() }
+        val onsetRadius = (HALF * maxOf(1.0, stretch)).roundToInt()
+        var nearestOnset = 0
+        var previousOnset = -1
+        var nyquistOffset = 0
 
         // 窗居中并在 PCM 边界补零，输出轴从第一个原始采样位置开始。
         var outCenter = 0
         var previousCenter = 0
         while (outCenter - HOP < outFrames) {
-            val inCenter = (outCenter / stretch).roundToInt()
+            while (nearestOnset + 1 < outputOnsets.size &&
+                abs(outCenter - outputOnsets[nearestOnset + 1]) < abs(outCenter - outputOnsets[nearestOnset])
+            ) nearestOnset++
+            val onset = if (outputOnsets.isNotEmpty() && abs(outCenter - outputOnsets[nearestOnset]) < onsetRadius) {
+                nearestOnset
+            } else -1
+            val inCenter = if (onset >= 0) {
+                // 覆盖起音的相邻窗使用原速跳距，使它们的起音在输出中落在同一个采样上。
+                onsets[onset] + outCenter - outputOnsets[onset]
+            } else (outCenter / stretch).roundToInt()
             val inStart = inCenter - HALF
             for (channel in 0 until channels) {
                 val spectrum = current[channel]
@@ -62,9 +79,14 @@ object Wsola {
                 fft.transformBitReversed(spectrum.real, spectrum.imaginary)
             }
 
-            if (outCenter > 0) {
+            if (onset >= 0 && onset != previousOnset) {
+                // 清零合成与分析的相位差，后续帧从重置后的相位继续推进。
+                phaseShift.fill(0.0)
+                nyquistOffset = outCenter - inCenter
+            } else if (outCenter > 0) {
                 lockPhaseRegions(current, previous, inCenter - previousCenter, power, peaks, phaseShift)
             }
+            previousOnset = onset
             var lastShift = 0.0
             var rotationCos = 1.0
             var rotationSin = 0.0
@@ -83,7 +105,7 @@ object Wsola {
             val from = maxOf(0, -outStart)
             val to = minOf(FRAME, outFrames - outStart)
             val nyquist = fft.reversedIndex(HALF)
-            val nyquistSign = if ((outCenter - inCenter) % 2 == 0) 1.0 else -1.0
+            val nyquistSign = if ((outCenter - inCenter - nyquistOffset) % 2 == 0) 1.0 else -1.0
             for (i in from until to) weights[outStart + i] += windowSquared[i].toFloat()
             for (channel in 0 until channels) {
                 val spectrum = current[channel]

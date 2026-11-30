@@ -29,7 +29,8 @@ object Mixer {
                 a, aLeadStart - aDecodeStartSec - plan.alignOffsetSec, b, bDecodeStartSec,
                 leadIn, fadeSec, speed, plan.curve, bassHandoffAt ?: plan.bassHandoffAt, tailSec,
                 bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec,
-                transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null
+                transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null,
+                bGainDb = plan.bGainDb, preMixLufs = plan.preMixLufs
             )
     }
 
@@ -49,7 +50,9 @@ object Mixer {
         stretchTarget: StretchTarget = StretchTarget.NONE,
         alignOffsetSec: Double = 0.0,
         transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE,
-        splitBass: Boolean = bassHandoffAt != null || transitionMode == TransitionMode.BRIDGE
+        splitBass: Boolean = bassHandoffAt != null || transitionMode == TransitionMode.BRIDGE,
+        bGainDb: Double = 0.0,
+        preMixLufs: Double = Double.NEGATIVE_INFINITY
     ): ShortArray {
         val speed = aSpeed(tempoRatio, stretchTarget, transitionMode)
         val aAudio = Wsola.stretch(a, 1.0 / speed)
@@ -71,6 +74,17 @@ object Mixer {
         val highEnd = highStart + highWidth
         val equalPower = splitBass || bridge || curve == MixCurve.EQUAL_POWER
         val bands = if (splitBass) BandMixer() else null
+        val bGain = amplitudeGain(bGainDb)
+        val loudness = if (preMixLufs.isFinite()) LoudnessControl(SR, preMixLufs) else null
+        val limiter = LookAheadLimiter(SR)
+        var written = 0
+
+        fun writeLimited(left: Double, right: Double) {
+            if (limiter.push(left, right)) {
+                out[written++] = pack(limiter.leftOut)
+                out[written++] = pack(limiter.rightOut)
+            }
+        }
 
         for (i in 0 until outFrames) {
             val fadeFrame = i - leadInFrames
@@ -82,26 +96,32 @@ object Mixer {
             val aR = sample(aAudio, aPhase, 1)
             aPhase += 1.0
 
-            var bL = 0f
-            var bR = 0f
+            var bL = 0.0
+            var bR = 0.0
             if (fadeFrame >= 0) {
                 if (bFrame in 0 until b.frames) {
                     val index = bFrame * b.channels
-                    bL = b.samples[index]
-                    bR = b.samples[index + minOf(1, b.channels - 1)]
+                    bL = b.samples[index] * bGain
+                    bR = b.samples[index + minOf(1, b.channels - 1)] * bGain
                 }
                 bFrame++
             }
 
+            val left: Double
+            val right: Double
             if (bands != null) {
                 val lowB = fadeProgress(fadeFrame, lowStart, lowEnd)
-                out[i * 2] = pack(bands.mix(0, aL, bL, lowB, gainA, gainB))
-                out[i * 2 + 1] = pack(bands.mix(1, aR, bR, lowB, gainA, gainB))
+                left = bands.mix(0, aL, bL, lowB, gainA, gainB)
+                right = bands.mix(1, aR, bR, lowB, gainA, gainB)
             } else {
-                out[i * 2] = pack(aL * gainA + bL * gainB)
-                out[i * 2 + 1] = pack(aR * gainA + bR * gainB)
+                left = aL * gainA + bL * gainB
+                right = aR * gainA + bR * gainB
             }
+            val gain = loudness?.gain(left, right) ?: 1.0
+            writeLimited(left * gain, right * gain)
         }
+        // 取出前视缓冲中的末尾采样，保持原有的输出长度和拍点。
+        repeat(limiter.lookAheadFrames) { writeLimited(0.0, 0.0) }
         return out
     }
 
@@ -109,11 +129,11 @@ object Mixer {
         private val a = Array(2) { Lr4Crossover(SR) }
         private val b = Array(2) { Lr4Crossover(SR) }
 
-        fun mix(channel: Int, aSample: Float, bSample: Float, lowB: Double, highA: Double, highB: Double): Double {
+        fun mix(channel: Int, aSample: Float, bSample: Double, lowB: Double, highA: Double, highB: Double): Double {
             val aBand = a[channel]
             val bBand = b[channel]
             aBand.process(aSample.toDouble())
-            bBand.process(bSample.toDouble())
+            bBand.process(bSample)
             val low = aBand.low * (1.0 - lowB) + bBand.low * lowB
             val high = aBand.high * highA + bBand.high * highB
             return low + high
@@ -141,7 +161,6 @@ object Mixer {
     }
 
     private fun pack(v: Double): Short {
-        // 直接限幅，避免在正常电平下改变音色。
-        return (v.toFloat().coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        return (v.toFloat() * 32767f).toInt().toShort()
     }
 }

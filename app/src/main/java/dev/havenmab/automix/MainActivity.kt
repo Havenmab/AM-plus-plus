@@ -151,7 +151,8 @@ class MainActivity : Activity() {
         val bars = MixFeatures.aggregateBars(features.frames, res.beats, res.downbeats, durationSec)
         return Track(uri, MixPlanner.Track(
             res.bpm, res.beats, res.downbeats, bars, features.key, durationSec,
-            MixFeatures.firstAudibleSec(pcm.samples, pcm.channels), MixFeatures.rmsWindows(pcm.samples, pcm.channels)
+            MixFeatures.firstAudibleSec(pcm.samples, pcm.channels), MixFeatures.rmsWindows(pcm.samples, pcm.channels),
+            features.loudness
         ))
     }
 
@@ -169,16 +170,20 @@ class MainActivity : Activity() {
         return String.format(
             Locale.ROOT,
             "A 开始淡出 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
-                "plan: %s start=%.2fs dur=%.2fs bars=%d aRms=%.1fdB bRms=%.1fdB vocalB=%s",
+                "plan: %s start=%.2fs dur=%.2fs bars=%d vocalB=%s · B 增益 %+.1f dB",
             plan.bSourceStartSec, plan.tempoRatio, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
-            plan.transitionBars, plan.aRmsDb, plan.bRmsDb, vocalB
+            plan.transitionBars, vocalB, plan.bGainDb
         )
     }
 
-    private fun trackSummary(label: String, features: MixPlanner.Track): String = String.format(
-        "%s · %.1f s · %.1f BPM · 首拍 %.2fs",
-        label, features.durationSec, features.bpm, features.beats.firstOrNull() ?: 0f
-    )
+    private fun trackSummary(label: String, features: MixPlanner.Track): String {
+        val lufs = features.loudness?.integratedLufs?.takeIf { it.isFinite() }
+        val loudness = if (lufs != null) String.format(Locale.ROOT, "%.1f LUFS", lufs) else "— LUFS"
+        return String.format(
+            "%s · %.1f s · %.1f BPM · 首拍 %.2fs · %s",
+            label, features.durationSec, features.bpm, features.beats.firstOrNull() ?: 0f, loudness
+        )
+    }
 
     private fun playTransition() {
         val (ta, tb, plan) = transition ?: return

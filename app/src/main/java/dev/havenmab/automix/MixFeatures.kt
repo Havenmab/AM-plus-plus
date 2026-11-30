@@ -40,7 +40,24 @@ object MixFeatures {
         }
     }
 
-    data class Analysis(val frames: List<Frame>, val key: Key?)
+    data class Analysis(val frames: List<Frame>, val key: Key?, val loudness: LoudnessAnalysis)
+
+    data class LoudnessWindow(val startSec: Double, val endSec: Double, val lufs: Double)
+
+    data class LoudnessAnalysis(val integratedLufs: Double, val shortTerm: List<LoudnessWindow>) {
+        internal fun lufsIn(from: Double, to: Double): Double {
+            var power = 0.0
+            var count = 0
+            for (window in shortTerm) {
+                val center = (window.startSec + window.endSec) * 0.5
+                if (center >= to) break
+                if (center < from) continue
+                power += Loudness.powerAt(window.lufs)
+                count++
+            }
+            return if (count > 0) Loudness.lufs(power / count) else integratedLufs
+        }
+    }
 
     data class RmsWindow(val startSec: Double, val endSec: Double, val rms: Double)
 
@@ -83,6 +100,43 @@ object MixFeatures {
         var squares = 0.0
         for (i in from until to) squares += samples[i].toDouble() * samples[i]
         return squares / (to - from)
+    }
+
+    /** 400 毫秒响度曲线每 100 毫秒取样一次。没有通过门限的完整窗时，整曲响度为负无穷。 */
+    fun loudness(samples: FloatArray, channels: Int = 1, sampleRate: Int = SAMPLE_RATE): LoudnessAnalysis {
+        require(sampleRate > 3364) { "采样率不足以计算 K 加权" }
+        val frames = frameCount(samples, channels)
+        val windowFrames = Loudness.blockFrames(sampleRate)
+        if (frames < windowFrames) return LoudnessAnalysis(Double.NEGATIVE_INFINITY, emptyList())
+        val hopFrames = (0.1 * sampleRate).roundToInt()
+        val left = KWeighting(sampleRate)
+        val right = if (channels == 2) KWeighting(sampleRate) else null
+        val powers = DoubleArray(1 + (frames - windowFrames) / hopFrames)
+        val curve = ArrayList<LoudnessWindow>(powers.size)
+        val history = DoubleArray(windowFrames)
+        var windowPower = 0.0
+        var slot = 0
+        var end = windowFrames
+        for (frame in 0 until frames) {
+            val index = frame * channels
+            var power = left.power(samples[index].toDouble())
+            // 两个声道的 K 加权能量相加，保留立体声的总响度。
+            if (right != null) power += right.power(samples[index + 1].toDouble())
+            windowPower += power - history[slot]
+            history[slot] = power
+            if (++slot == windowFrames) slot = 0
+            if (frame + 1 == end) {
+                val meanPower = windowPower / windowFrames
+                powers[curve.size] = meanPower
+                curve.add(LoudnessWindow(
+                    (end - windowFrames).toDouble() / sampleRate,
+                    end.toDouble() / sampleRate,
+                    Loudness.lufs(meanPower)
+                ))
+                end += hopFrames
+            }
+        }
+        return LoudnessAnalysis(Loudness.integrated(powers), curve)
     }
 
     /** 接收 22050 Hz 的单声道或交错立体声 PCM。 */
@@ -160,7 +214,7 @@ object MixFeatures {
             offset += HOP
         }
         for (index in maxOf(0, frames.size - HPSS_TIME_RADIUS) until frames.size) fillVocalScore(index)
-        return Analysis(frames, estimateKey(chroma))
+        return Analysis(frames, estimateKey(chroma), loudness(samples, channels))
     }
 
     private class Spectrum {

@@ -253,6 +253,19 @@ class MixPlannerTest {
         check(louder.bassHandoffAt == 0.5 && louder.curve == MixCurve.LINEAR)
     }
 
+    @Test
+    fun matchesIntegratedLoudnessWithoutAdjustingSmallGapsOrSilence() {
+        fun withLufs(lufs: Double, bpm: Double = 120.0) =
+            track(bpm = bpm).copy(loudness = MixFeatures.LoudnessAnalysis(lufs, emptyList()))
+        val a = withLufs(-20.0)
+        check(MixPlanner.plan(a, withLufs(-20.5)).bGainDb == 0.0)
+        check(MixPlanner.plan(a, withLufs(-19.5)).bGainDb == 0.0)
+        val quieter = MixPlanner.plan(a, withLufs(-26.0, 132.0))
+        check(quieter.bGainDb == 6.0 && quieter.preMixLufs == -20.0 && quieter.transitionMode == TransitionMode.BRIDGE)
+        check(MixPlanner.plan(a, withLufs(-17.0)).bGainDb == -3.0)
+        check(MixPlanner.plan(a, withLufs(Double.NEGATIVE_INFINITY)).bGainDb == 0.0)
+    }
+
     private fun track(
         duration: Double = 64.0,
         bpm: Double = 120.0,

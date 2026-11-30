@@ -27,6 +27,8 @@ jobs:
           curl -fsSL --retry 3 -o app/src/main/assets/logmel.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/logmel.onnx'
           curl -fsSL --retry 3 -o app/src/main/assets/beat_this_small0.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/beat_this_small0.onnx'
           ls -l app/src/main/assets
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4

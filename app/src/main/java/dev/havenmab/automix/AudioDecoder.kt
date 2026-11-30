@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.ceil
 import kotlin.math.max
 
 /**
@@ -54,7 +55,9 @@ object AudioDecoder {
         }
         require(trackIndex >= 0 && format != null) { "no audio track" }
         extractor.selectTrack(trackIndex)
-        if (startUs > 0) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val originUs = extractor.sampleTime.coerceAtLeast(0L)
+        val fromUs = originUs + startUs
+        if (startUs > 0) extractor.seekTo(fromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
         val mime = format.getString(MediaFormat.KEY_MIME)!!
         val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -89,7 +92,7 @@ object AudioDecoder {
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
-        val stopUs = if (windowUs == Long.MAX_VALUE) Long.MAX_VALUE else startUs + windowUs
+        val stopUs = if (windowUs == Long.MAX_VALUE) Long.MAX_VALUE else fromUs + windowUs
         val scratch = FloatArray(4096 * targetChannels)
         var scratchCount = 0
 
@@ -119,10 +122,19 @@ object AudioDecoder {
                 else -> if (outIdx >= 0) {
                     val ob = codec.getOutputBuffer(outIdx)!!
                     ob.order(ByteOrder.LITTLE_ENDIAN)
+                    ob.limit(info.offset + info.size)
+                    ob.position(info.offset)
                     val shorts = ob.asShortBuffer()
                     val frames = info.size / 2 / srcCh
+                    // seekTo 会落在前一个同步点，按解码时间戳裁到目标采样位置。
+                    val pts = info.presentationTimeUs
+                    val first = if (startUs == 0L) 0 else
+                        ceil((fromUs - pts) * (srcRate / 1_000_000.0)).toInt().coerceIn(0, frames)
+                    val last = if (stopUs == Long.MAX_VALUE) frames else
+                        ceil((stopUs - pts) * (srcRate / 1_000_000.0)).toInt().coerceIn(0, frames)
+                    shorts.position(first * srcCh)
                     scratchCount = 0
-                    for (f in 0 until frames) {
+                    for (f in first until last) {
                         val cur = FloatArray(srcCh)
                         for (c in 0 until srcCh) cur[c] = shorts.get() / 32768f
                         if (!hasPrev) { prevFrame = cur; hasPrev = true; srcPos = 0.0 }

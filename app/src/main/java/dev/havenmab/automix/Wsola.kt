@@ -62,7 +62,8 @@ object Wsola {
                     var e1 = 0f
                     var e2 = 0f
                     var i = 0
-                    while (i < CORR_LEN) {
+                    val overlap = minOf(CORR_LEN, inFrames - maxOf(natural, p))
+                    while (i < overlap) {
                         val a = mid[natural + i]
                         val b = mid[p + i]
                         s += a * b; e1 += a * a; e2 += b * b

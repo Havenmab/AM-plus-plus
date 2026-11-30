@@ -2,13 +2,10 @@ package dev.havenmab.automix
 
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.min
+import kotlin.math.exp
 import kotlin.math.sin
 
-/**
- * Offline renderer for one transition: A tail fading out while B (optionally tempo-shifted)
- * fades in with an equal-power curve; optional low/high shelf swap for the bass handoff.
- */
+/** 离线渲染一段交叉淡化，可按规划位置交接两首歌的低频。 */
 object Mixer {
 
     const val SR = 44100
@@ -21,7 +18,8 @@ object Mixer {
         leadInSec: Double,
         transSec: Double,
         ratio: Double,
-        bassSwap: Boolean,
+        curve: MixCurve,
+        bassHandoffAt: Double?,
         tailSec: Double = 1.0
     ): ShortArray {
         val total = leadInSec + transSec + tailSec
@@ -29,12 +27,13 @@ object Mixer {
         val out = ShortArray(outFrames * 2)
         var aPhase = aStartSec * SR
         var bPhase = bStartSec * SR
-        // per-channel filter state (sharing these across L/R smears the image and dulls the sound)
-        var hpL = 0f; var hpPrevL = 0f
-        var hpR = 0f; var hpPrevR = 0f
-        var lpL = 0f; var lpR = 0f
-        var hpCoefA = 0.995f
-        var lpCoefB = 0.02f
+        val lowPass = (1.0 - exp(-2.0 * PI * 200.0 / SR)).toFloat()
+        val handoffStart = (bassHandoffAt?.minus(0.125) ?: 0.0).coerceAtLeast(0.0)
+        val handoffEnd = (bassHandoffAt?.plus(0.125) ?: 1.0).coerceAtMost(1.0)
+        var aLowL = 0f
+        var aLowR = 0f
+        var bLowL = 0f
+        var bLowR = 0f
 
         for (i in 0 until outFrames) {
             val t = i.toDouble() / SR
@@ -43,38 +42,36 @@ object Mixer {
                 t > leadInSec + transSec -> 1.0
                 else -> (t - leadInSec) / transSec
             }
-            val gainA = cos(inTrans * PI / 2).toFloat()
-            val gainB = sin(inTrans * PI / 2).toFloat()
+            val gainA = if (curve == MixCurve.LINEAR) (1.0 - inTrans).toFloat() else cos(inTrans * PI / 2).toFloat()
+            val gainB = if (curve == MixCurve.LINEAR) inTrans.toFloat() else sin(inTrans * PI / 2).toFloat()
 
-            val aL = sample(a, aPhase, 0) * gainA
-            val aR = sample(a, aPhase, 1) * gainA
+            var aL = sample(a, aPhase, 0)
+            var aR = sample(a, aPhase, 1)
             aPhase += 1.0
 
             var bL = 0f; var bR = 0f
             if (t >= leadInSec) {
-                bL = sample(b, bPhase, 0) * gainB
-                bR = sample(b, bPhase, 1) * gainB
+                bL = sample(b, bPhase, 0)
+                bR = sample(b, bPhase, 1)
                 bPhase += ratio
             }
 
-            var l = aL; var r = aR
-            if (bassSwap) {
-                // A loses its low end as B comes in (one-pole highpass, cutoff rising).
-                val cutA = 20.0 + 240.0 * inTrans
-                hpCoefA = (1.0 - 2.0 * PI * cutA / SR).toFloat().coerceIn(0.90f, 0.999f)
-                val yL = hpCoefA * (hpL + l - hpPrevL)
-                hpPrevL = l; hpL = yL; l = yL
-                val yR = hpCoefA * (hpR + r - hpPrevR)
-                hpPrevR = r; hpR = yR; r = yR
-                // B opens up from a low-passed entry.
-                val cutB = 400.0 + (20000.0 - 400.0) * inTrans
-                lpCoefB = (1.0 - kotlin.math.exp(-2.0 * PI * cutB / SR)).toFloat().coerceIn(0.01f, 1f)
-                lpL += lpCoefB * (bL - lpL); bL = lpL
-                lpR += lpCoefB * (bR - lpR); bR = lpR
+            if (bassHandoffAt != null) {
+                // 交接点前后平滑移动低频增益，左右声道各自保留滤波状态。
+                val x = ((inTrans - handoffStart) / (handoffEnd - handoffStart)).coerceIn(0.0, 1.0).toFloat()
+                val handoff = x * x * (3f - 2f * x)
+                aLowL += lowPass * (aL - aLowL)
+                aLowR += lowPass * (aR - aLowR)
+                bLowL += lowPass * (bL - bLowL)
+                bLowR += lowPass * (bR - bLowR)
+                aL -= handoff * aLowL
+                aR -= handoff * aLowR
+                bL -= (1f - handoff) * bLowL
+                bR -= (1f - handoff) * bLowR
             }
 
-            out[i * 2] = pack(l + bL)
-            out[i * 2 + 1] = pack(r + bR)
+            out[i * 2] = pack(aL * gainA + bL * gainB)
+            out[i * 2 + 1] = pack(aR * gainA + bR * gainB)
         }
         return out
     }

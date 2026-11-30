@@ -4,22 +4,33 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Decodes a media file to interleaved float PCM at a requested rate/channel count.
- * Only used on short windows (tail of A, head of B) or mono analysis passes.
+ * Streaming decoder: MediaCodec -> interleaved float PCM, resampled on the fly.
+ * Never boxes samples (no ArrayList<Float>), and pre-allocates from the track duration.
  */
 object AudioDecoder {
 
     data class Pcm(val samples: FloatArray, val sampleRate: Int, val channels: Int) {
         val frames: Int get() = samples.size / channels
         fun seconds(): Double = frames.toDouble() / sampleRate
+    }
+
+    fun durationSec(context: Context, uri: Uri): Double {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(context, uri)
+            (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+        } catch (t: Throwable) {
+            0.0
+        } finally {
+            try { mmr.release() } catch (_: Throwable) {}
+        }
     }
 
     fun decode(
@@ -47,25 +58,48 @@ object AudioDecoder {
 
         val mime = format.getString(MediaFormat.KEY_MIME)!!
         val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        val srcCh = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+        val totalSec = durationSec(context, uri)
+        val windowSec = if (windowUs == Long.MAX_VALUE) totalSec else windowUs / 1_000_000.0
+        val expectFrames = (windowSec.coerceAtLeast(1.0) * targetRate * 1.15).toInt() + 1024
+        var buf = FloatArray(expectFrames * targetChannels)
+        var size = 0
+
+        val step = srcRate.toDouble() / targetRate
+        var srcPos = 0.0            // position in source frames since stream start
+        var prevFrame = FloatArray(srcCh)
+        var hasPrev = false
+
+        fun push(outFrames: FloatArray, count: Int) {
+            val need = (size + count * targetChannels)
+            if (need > buf.size) {
+                var n = buf.size
+                while (n < need) n = max(n * 2, need)
+                buf = buf.copyOf(n)
+            }
+            System.arraycopy(outFrames, 0, buf, size, count * targetChannels)
+            size += count * targetChannels
+        }
 
         val codec = MediaCodec.createDecoderByType(mime)
         codec.configure(format, null, null, 0)
         codec.start()
 
-        val out = ArrayList<Float>(1 shl 20)
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
         val stopUs = if (windowUs == Long.MAX_VALUE) Long.MAX_VALUE else startUs + windowUs
+        val scratch = FloatArray(4096 * targetChannels)
+        var scratchCount = 0
 
         while (!outputDone) {
             if (!inputDone) {
                 val inIdx = codec.dequeueInputBuffer(10_000)
                 if (inIdx >= 0) {
-                    val buf: ByteBuffer = codec.getInputBuffer(inIdx)!!
-                    val size = extractor.readSampleData(buf, 0)
-                    if (size < 0) {
+                    val ib: ByteBuffer = codec.getInputBuffer(inIdx)!!
+                    val n = extractor.readSampleData(ib, 0)
+                    if (n < 0) {
                         codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
@@ -74,21 +108,41 @@ object AudioDecoder {
                             codec.queueInputBuffer(inIdx, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            codec.queueInputBuffer(inIdx, 0, size, pts, 0)
+                            codec.queueInputBuffer(inIdx, 0, n, pts, 0)
                             extractor.advance()
                         }
                     }
                 }
             }
             when (val outIdx = codec.dequeueOutputBuffer(info, 10_000)) {
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
-                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                 else -> if (outIdx >= 0) {
-                    val buf = codec.getOutputBuffer(outIdx)!!
-                    buf.order(ByteOrder.LITTLE_ENDIAN)
-                    val shorts = buf.asShortBuffer()
-                    val n = info.size / 2
-                    for (i in 0 until n) out.add(shorts.get(i) / 32768f)
+                    val ob = codec.getOutputBuffer(outIdx)!!
+                    ob.order(ByteOrder.LITTLE_ENDIAN)
+                    val shorts = ob.asShortBuffer()
+                    val frames = info.size / 2 / srcCh
+                    scratchCount = 0
+                    for (f in 0 until frames) {
+                        val cur = FloatArray(srcCh)
+                        for (c in 0 until srcCh) cur[c] = shorts.get() / 32768f
+                        if (!hasPrev) { prevFrame = cur; hasPrev = true; srcPos = 0.0 }
+                        // emit every output frame whose source position is inside [prevFrame, cur]
+                        while (srcPos <= 1.0) {
+                            for (c in 0 until targetChannels) {
+                                val sc = if (c < srcCh) c else 0
+                                val v = prevFrame[sc] + (cur[sc] - prevFrame[sc]) * srcPos.toFloat()
+                                scratch[scratchCount * targetChannels + c] = v
+                            }
+                            scratchCount++
+                            if (scratchCount * targetChannels >= scratch.size - targetChannels) {
+                                push(scratch, scratchCount); scratchCount = 0
+                            }
+                            srcPos += step
+                        }
+                        srcPos -= 1.0
+                        prevFrame = cur
+                    }
+                    if (scratchCount > 0) { push(scratch, scratchCount); scratchCount = 0 }
                     codec.releaseOutputBuffer(outIdx, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     if (stopUs != Long.MAX_VALUE && info.presentationTimeUs > stopUs) outputDone = true
@@ -97,47 +151,10 @@ object AudioDecoder {
         }
         codec.stop(); codec.release(); extractor.release()
 
-        val src = out.toFloatArray()
-        val resampled = if (targetChannels == srcChannels && targetRate == srcRate) src
-                        else convert(src, srcRate, srcChannels, targetRate, targetChannels)
-        return Pcm(resampled, targetRate, targetChannels)
+        val out = buf.copyOf(size)
+        return Pcm(out, targetRate, targetChannels)
     }
 
-    private fun convert(input: FloatArray, srcRate: Int, srcCh: Int, dstRate: Int, dstCh: Int): FloatArray {
-        val srcFrames = input.size / srcCh
-        val dstFrames = if (srcRate == dstRate) srcFrames else (srcFrames.toDouble() * dstRate / srcRate).toInt()
-        val out = FloatArray(dstFrames * dstCh)
-        val ratio = srcRate.toDouble() / dstRate
-        for (i in 0 until dstFrames) {
-            val pos = i * ratio
-            val i0 = pos.toInt().coerceIn(0, srcFrames - 1)
-            val i1 = min(i0 + 1, srcFrames - 1)
-            val frac = (pos - i0).toFloat()
-            for (c in 0 until dstCh) {
-                val sc = if (c < srcCh) c else 0
-                val a = input[i0 * srcCh + sc]
-                val b = input[i1 * srcCh + sc]
-                out[i * dstCh + c] = a + (b - a) * frac
-            }
-        }
-        return out
-    }
-
-    fun mono(pcm: Pcm): FloatArray {
-        if (pcm.channels == 1) return pcm.samples
-        val frames = pcm.frames
-        val out = FloatArray(frames)
-        for (i in 0 until frames) {
-            var v = 0f
-            for (c in 0 until pcm.channels) v += pcm.samples[i * pcm.channels + c]
-            out[i] = v / pcm.channels
-        }
-        return out
-    }
-
-    fun peak(pcm: Pcm): Float {
-        var p = 0f
-        for (s in pcm.samples) p = max(p, abs(s))
-        return p
-    }
+    fun mono(context: Context, uri: Uri): FloatArray =
+        decode(context, uri, 22050, 1).samples
 }

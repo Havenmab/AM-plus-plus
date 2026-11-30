@@ -119,10 +119,11 @@ class MainActivity : Activity() {
     }
 
     private fun analyzeOne(uri: Uri, model: BeatModel): Track {
-        val mono = AudioDecoder.decode(this, uri, 22050, 1)
-        val res = model.analyze(mono.samples)
+        val mono = AudioDecoder.mono(this, uri)
+        val res = model.analyze(mono)
         val firstBeat = res.beats.firstOrNull()?.toDouble() ?: 0.0
-        return Track(uri, durationOf(uri), res.bpm, firstBeat)
+        System.gc()
+        return Track(uri, AudioDecoder.durationSec(this, uri), res.bpm, firstBeat)
     }
 
     private fun playTransition() {

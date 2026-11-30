@@ -142,14 +142,16 @@ class MainActivity : Activity() {
     }
 
     private fun analyzeOne(uri: Uri, model: BeatModel): Track {
-        val mono = AudioDecoder.mono(this, uri)
+        val pcm = AudioDecoder.decode(this, uri, MixFeatures.SAMPLE_RATE, 2)
+        // 节拍模型沿用首声道，特征分析用双声道计算中置与侧向能量。
+        val mono = FloatArray(pcm.frames) { pcm.samples[it * pcm.channels] }
         val res = model.analyze(mono)
-        val durationSec = mono.size.toDouble() / MixFeatures.SAMPLE_RATE
-        val features = MixFeatures.analyze(mono)
+        val durationSec = pcm.seconds()
+        val features = MixFeatures.analyze(pcm.samples, pcm.channels)
         val bars = MixFeatures.aggregateBars(features.frames, res.beats, res.downbeats, durationSec)
         return Track(uri, MixPlanner.Track(
             res.bpm, res.beats, res.downbeats, bars, features.key, durationSec,
-            MixFeatures.firstAudibleSec(mono), MixFeatures.rmsWindows(mono)
+            MixFeatures.firstAudibleSec(pcm.samples, pcm.channels), MixFeatures.rmsWindows(pcm.samples, pcm.channels)
         ))
     }
 
@@ -167,8 +169,8 @@ class MainActivity : Activity() {
         return String.format(
             Locale.ROOT,
             "A 开始淡出 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
-                "plan: start=%.2fs dur=%.2fs bars=%d aRms=%.1fdB bRms=%.1fdB vocalB=%s",
-            plan.bSourceStartSec, plan.tempoRatio, plan.transitionStartSec, plan.transitionDurationSec,
+                "plan: %s start=%.2fs dur=%.2fs bars=%d aRms=%.1fdB bRms=%.1fdB vocalB=%s",
+            plan.bSourceStartSec, plan.tempoRatio, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
             plan.transitionBars, plan.aRmsDb, plan.bRmsDb, vocalB
         )
     }

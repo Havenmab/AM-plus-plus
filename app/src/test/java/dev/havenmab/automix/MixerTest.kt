@@ -3,6 +3,9 @@ package dev.havenmab.automix
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -34,7 +37,7 @@ class MixerTest {
     fun preservesAPitchAtBothTempoLimits() {
         val a = mono(FloatArray(rate * 2) { i -> (0.5 * sin(2.0 * PI * 440 * i / rate)).toFloat() })
         val b = mono(FloatArray(rate))
-        for (ratio in listOf(0.85, 1.15)) {
+        for (ratio in listOf(0.92, 1.08)) {
             val mix = Mixer.render(
                 a, 0.0, b, 0.0, 0.0, 1.0, ratio, MixCurve.EQUAL_POWER, null, 0.0,
                 stretchTarget = StretchTarget.A_ONLY
@@ -75,7 +78,7 @@ class MixerTest {
     fun previewMixesBothSourcesAtThePlannedTimeAfterStretchingA() {
         val plan = MixPlan(
             transitionStartSec = 8.0, bSourceStartSec = 6.0, transitionBars = 2,
-            transitionDurationSec = 4.0, tempoRatio = 1.15, bassHandoffAt = null,
+            transitionDurationSec = 4.0, tempoRatio = 1.08, bassHandoffAt = null,
             curve = MixCurve.LINEAR, reason = "", stretchTarget = StretchTarget.A_ONLY,
             alignOffsetSec = -0.3
         )
@@ -104,6 +107,103 @@ class MixerTest {
         check(aMid in 0.13..0.15 && bMid in 0.13..0.15) { "A RMS=$aMid, B RMS=$bMid" }
         check(rms(0, 6.1, 6.2) == 0.0 && rms(1, 6.1, 6.2) > 0.25)
     }
+
+    @Test
+    fun keepsCoherent60HzWithinHalfADecibelThroughoutTheFade() {
+        val amplitude = 0.35
+        val pcm = mono(FloatArray(2 * rate) { i -> (amplitude * sin(2 * PI * 60 * i / rate)).toFloat() })
+        val mix = Mixer.render(pcm, 0.0, pcm, 0.0, 0.5, 1.0, 1.0, MixCurve.EQUAL_POWER, 0.5, 0.0)
+        val gains = (0 until 10).map { i ->
+            val start = 0.5 + i / 10.0
+            db(rms(mix, start, start + 0.1) / (amplitude / sqrt(2.0)))
+        }
+        check(gains.max() - gains.min() < 0.5 && gains.all { abs(it) < 0.5 }) { gains }
+    }
+
+    @Test
+    fun rampsBassLinearlyAroundTheHandoff() {
+        val a = mono(FloatArray(2 * rate) { 0.2f })
+        val b = mono(FloatArray(2 * rate) { 0.4f })
+        val mix = Mixer.render(a, 0.0, b, 0.0, 0.5, 1.0, 1.0, MixCurve.EQUAL_POWER, 0.5, 0.0)
+        val frame = ((0.5 + 0.4375) * rate).roundToInt()
+        check(abs(mix[frame * 2] / 32767.0 - 0.25) < 0.001)
+    }
+
+    @Test
+    fun keepsUncorrelated1kHzPairAtConstantPowerInTheMiddle() {
+        val amplitude = 0.35
+        // 同频的正弦与余弦在整周期内正交，避免相干叠加抬高中点电平。
+        val a = mono(FloatArray(2 * rate) { i -> (amplitude * sin(2 * PI * 1000 * i / rate)).toFloat() })
+        val b = mono(FloatArray(2 * rate) { i -> (amplitude * cos(2 * PI * 1000 * i / rate)).toFloat() })
+        val mix = Mixer.render(a, 0.0, b, 0.0, 0.5, 1.0, 1.0, MixCurve.LINEAR, 0.5, 0.0)
+        val middleDb = db(rms(mix, 0.95, 1.05) / (amplitude / sqrt(2.0)))
+        check(abs(middleDb) < 0.2) { "中点增益 $middleDb dB" }
+    }
+
+    @Test
+    fun lr4HasTheExpectedResponseAtBothSampleRates() {
+        for (sampleRate in listOf(44100, 48000)) {
+            val (low30, high30) = crossoverGains(sampleRate, 30.0)
+            check(abs(low30) < 0.1 && high30 < -40.0) { "${sampleRate} Hz 下 30 Hz 的增益：$low30 / $high30 dB" }
+            val (low120, high120) = crossoverGains(sampleRate, 120.0)
+            check(abs(low120 + 6.02) < 0.05 && abs(high120 + 6.02) < 0.05) { "$low120 / $high120 dB" }
+            val (low1000, high1000) = crossoverGains(sampleRate, 1000.0)
+            check(low1000 < -40.0 && abs(high1000) < 0.1) { "${sampleRate} Hz 下 1 kHz 的增益：$low1000 / $high1000 dB" }
+        }
+    }
+
+    @Test
+    fun previewBridgeSwapsBassInOneSampleAndFadesHighsOnlyNearIt() {
+        val plan = MixPlan(
+            transitionStartSec = 2.0, transitionBars = 2, transitionDurationSec = 4.0,
+            tempoRatio = 1.0, bassHandoffAt = 0.375, curve = MixCurve.LINEAR, reason = "",
+            transitionMode = TransitionMode.BRIDGE
+        )
+        val preview = Mixer.Preview(plan, 5.0)
+        val a = AudioDecoder.Pcm(FloatArray((preview.aDecodeDurationSec * rate).toInt() * 2) { i ->
+            if (i % 2 == 0) 0.2f else (0.3 * sin(2 * PI * 1000 * (i / 2) / rate)).toFloat()
+        }, rate, 2)
+        val b = AudioDecoder.Pcm(FloatArray((preview.bDecodeDurationSec * rate).toInt() * 2) { i ->
+            if (i % 2 == 0) 0.4f else 0f
+        }, rate, 2)
+        val mix = preview.render(a, b)
+        val cut = (3.5 * rate).roundToInt()
+        check(abs(mix[(cut - 1) * 2] / 32767.0 - 0.2) < 0.001)
+        check(abs(mix[cut * 2] / 32767.0 - 0.4) < 0.001)
+        check(rms(mix, 3.19, 3.29, channel = 1) in 0.20..0.22)
+        check(rms(mix, 3.46, 3.54, channel = 1) in 0.14..0.16)
+        check(rms(mix, 3.71, 3.81, channel = 1) < 0.001)
+    }
+
+    private fun crossoverGains(sampleRate: Int, hz: Double): Pair<Double, Double> {
+        val crossover = Lr4Crossover(sampleRate)
+        var input = 0.0
+        var low = 0.0
+        var high = 0.0
+        for (frame in 0 until sampleRate) {
+            val value = sin(2 * PI * hz * frame / sampleRate)
+            crossover.process(value)
+            if (frame >= sampleRate / 2) {
+                input += value * value
+                low += crossover.low * crossover.low
+                high += crossover.high * crossover.high
+            }
+        }
+        return db(sqrt(low / input)) to db(sqrt(high / input))
+    }
+
+    private fun rms(mix: ShortArray, from: Double, to: Double, channel: Int = 0): Double {
+        val first = (from * rate).roundToInt()
+        val end = (to * rate).roundToInt()
+        var energy = 0.0
+        for (frame in first until end) {
+            val sample = mix[frame * 2 + channel] / 32767.0
+            energy += sample * sample
+        }
+        return sqrt(energy / (end - first))
+    }
+
+    private fun db(gain: Double): Double = 20.0 * log10(gain)
 
     private fun mono(samples: FloatArray): AudioDecoder.Pcm = AudioDecoder.Pcm(samples, rate, 1)
 }

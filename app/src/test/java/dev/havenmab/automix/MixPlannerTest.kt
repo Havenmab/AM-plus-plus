@@ -49,19 +49,52 @@ class MixPlannerTest {
     }
 
     @Test
-    fun limitsTempoRatio() {
-        val faster = track(bpm = 140.0, key = cMajor)
-        val slower = track(bpm = 100.0, key = cMajor)
-        val speedUp = MixPlanner.plan(slower, faster)
-        val slowDown = MixPlanner.plan(faster, slower)
-        check(speedUp.tempoRatio == 1.15 && slowDown.tempoRatio == 0.85)
-        for (plan in listOf(speedUp, slowDown)) {
-            check(plan.transitionBars == 4 && "速度差较大" in plan.reason && "限至" in plan.reason) { plan }
+    fun bridgesTenPercentTempoGapsAtOriginalSpeed() {
+        val a = track(bpm = 120.0)
+        for (b in listOf(track(bpm = 132.0), track(bpm = 108.0))) {
+            val plan = MixPlanner.plan(a, b)
+            check(plan.transitionMode == TransitionMode.BRIDGE && plan.transitionBars in 2..4) { plan }
+            check(plan.tempoRatio == 1.0 && plan.stretchTarget == StretchTarget.NONE) { plan }
+            val elapsed = checkNotNull(plan.bassHandoffAt) * plan.transitionDurationSec
+            check(a.downbeats.any { abs(it - (plan.transitionStartSec + elapsed)) < 1e-8 }) { plan }
+            check(b.downbeats.any { abs(it - (plan.bSourceStartSec + elapsed)) < 1e-8 }) { plan }
+            check("原速桥接" in plan.reason && "瞬时换手" in plan.reason) { plan }
         }
-        val moderate = MixPlanner.plan(track(key = cMajor), track(bpm = 129.6, key = cMajor))
-        check(abs(moderate.tempoRatio - 1.08) < 1e-9 && moderate.transitionBars == 24) { moderate }
-        val large = MixPlanner.plan(track(key = cMajor), track(bpm = 136.8, key = cMajor))
-        check(large.transitionBars == 8) { large }
+    }
+
+    @Test
+    fun shortensABridgeToKeepTheDownbeatsAligned() {
+        val a = track(bpm = 120.0, duration = 7.4)
+        val b = track(bpm = 132.0)
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars == 3 && plan.transitionMode == TransitionMode.BRIDGE) { plan }
+        val handoffSec = checkNotNull(plan.bassHandoffAt) * plan.transitionDurationSec
+        check(a.downbeats.any { abs(it - (plan.transitionStartSec + handoffSec)) < 1e-8 }) { plan }
+        check(b.downbeats.any { abs(it - (plan.bSourceStartSec + handoffSec)) < 1e-8 }) { plan }
+    }
+
+    @Test
+    fun stretchesWithinEightPercentIncludingBothLimits() {
+        val a = track(bpm = 120.0, key = cMajor)
+        for (bpm in listOf(124.0, 129.6, 110.4)) {
+            val plan = MixPlanner.plan(a, track(bpm = bpm, key = cMajor))
+            check(plan.transitionMode == TransitionMode.STRETCH && plan.stretchTarget == StretchTarget.A_ONLY) { plan }
+            check(plan.tempoRatio in 0.92..1.08 && abs(plan.tempoRatio - bpm / 120.0) < 1e-9) { plan }
+            check("变速同步" in plan.reason) { plan }
+        }
+    }
+
+    @Test
+    fun crossfadesAboveTwentyFivePercentAndBridgesAtTheLimit() {
+        val a = track(bpm = 120.0)
+        for (bpm in listOf(160.0, 80.0)) {
+            val plan = MixPlanner.plan(a, track(bpm = bpm))
+            check(plan.transitionMode == TransitionMode.CROSSFADE && plan.tempoRatio == 1.0) { plan }
+            check(plan.stretchTarget == StretchTarget.NONE && plan.bassHandoffAt == null) { plan }
+            check("原速短交叉" in plan.reason) { plan }
+        }
+        check(MixPlanner.plan(a, track(bpm = 150.0)).transitionMode == TransitionMode.BRIDGE)
+        check(MixPlanner.plan(a, track(bpm = 90.0)).transitionMode == TransitionMode.BRIDGE)
     }
 
     @Test
@@ -74,6 +107,7 @@ class MixPlannerTest {
         check(plan.transitionDurationSec in (8 * 240.0 / a.bpm)..64.0) { plan }
         val originalSpeed = MixPlanner.plan(a, b, matchTempo = false)
         check(originalSpeed.tempoRatio == 1.0 && originalSpeed.stretchTarget == StretchTarget.NONE)
+        check(originalSpeed.transitionMode == TransitionMode.CROSSFADE)
     }
 
     @Test
@@ -105,7 +139,7 @@ class MixPlannerTest {
     @Test
     fun keepsTwoBarsWhenIntroIsShorterThanTheFade() {
         val a = track()
-        val b = track().copy(bars = listOf(MixFeatures.Bar(0.75, 4.0, 0.3, 0.0, 0.8, 0.1, true)))
+        val b = track().copy(bars = listOf(MixFeatures.Bar(0.75, 4.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
         check(plan.transitionBars == 2 && plan.bSourceStartSec == 0.0)
@@ -145,7 +179,7 @@ class MixPlannerTest {
     @Test
     fun keepsTwoBarsWhenVocalMarginWouldReduceFadeToZero() {
         val a = track()
-        val b = track().copy(bars = listOf(MixFeatures.Bar(0.1, 64.0, 0.3, 0.0, 0.8, 0.1, true)))
+        val b = track().copy(bars = listOf(MixFeatures.Bar(0.1, 64.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
         check(plan.transitionBars == 2 && plan.transitionDurationSec >= 4.0) { plan }
@@ -205,12 +239,16 @@ class MixPlannerTest {
     }
 
     @Test
-    fun choosesBassHandoffAndCurve() {
+    fun placesBassHandoffOnBarlineNearestTheFadeMidpoint() {
         val a = track()
-        val flat = MixPlanner.plan(a, a)
-        check(flat.bassHandoffAt == null && flat.curve == MixCurve.EQUAL_POWER)
-        val bassier = MixPlanner.plan(a, track(bass = 0.6))
-        check(bassier.bassHandoffAt == 0.6 && bassier.curve == MixCurve.EQUAL_POWER)
+        val b = track(bass = 0.6).copy(firstAudibleSec = 0.75)
+        val plan = MixPlanner.plan(a, b)
+        val handoff = checkNotNull(plan.bassHandoffAt)
+        val midpoint = plan.bSourceStartSec + plan.transitionDurationSec / 2
+        val closest = b.downbeats.minBy { abs(it - midpoint) }
+        check(abs(handoff - 0.5) > 1e-3) { plan }
+        check(abs(plan.bSourceStartSec + handoff * plan.transitionDurationSec - closest) < 1e-9) { plan }
+        check(plan.curve == MixCurve.EQUAL_POWER)
         val louder = MixPlanner.plan(a, track(rms = { 0.3 }))
         check(louder.bassHandoffAt == 0.5 && louder.curve == MixCurve.LINEAR)
     }
@@ -230,7 +268,7 @@ class MixPlannerTest {
         val bars = downbeats.mapIndexed { i, start ->
             MixFeatures.Bar(
                 start.toDouble(), downbeats.getOrNull(i + 1)?.toDouble() ?: duration,
-                rms(i), 0.0, if (vocals(i)) 0.8 else 0.1, bass, vocals(i)
+                rms(i), 0.0, if (vocals(i)) 0.8 else 0.1, bass
             )
         }
         return MixPlanner.Track(bpm, beats, downbeats, bars, key, duration)

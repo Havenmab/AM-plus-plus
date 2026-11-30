@@ -41,9 +41,43 @@ class MixFeaturesTest {
         val downbeats = floatArrayOf(4f, 0f, 6f, 2f, 2f, 8f, Float.NaN)
         val bars = MixFeatures.aggregateBars(analysis.frames, beats, downbeats, 8.0)
         check(bars.map { it.startSec } == listOf(0.0, 2.0, 4.0, 6.0))
-        check(bars.map { it.hasVocals } == listOf(false, false, true, false)) { "人声小节判断错误：$bars" }
-        check(bars[1].bassRatio > 0.95 && bars[2].vocalRatio > 0.95)
+        check(bars.map { it.vocalScore >= 0.55 } == listOf(false, false, true, false)) { "人声小节判断错误：$bars" }
+        check(bars[1].bassRatio > 0.95 && bars[2].vocalScore > 0.95)
         check(bars[2].rms in 0.17..0.21 && bars[0].rms < 0.03) { bars }
+    }
+
+    @Test
+    fun scoresTheSameToneByMidSideDominance() {
+        val mono = FloatArray(RATE) { tone(it, 550.0, 0.3) }
+        fun stereo(rightGain: Float): List<MixFeatures.Frame> {
+            val pcm = FloatArray(2 * mono.size) { i -> mono[i / 2] * if (i % 2 == 0) 1f else rightGain }
+            return MixFeatures.analyze(pcm, channels = 2).frames
+        }
+        check(MixFeatures.analyze(mono).frames.all { it.vocalScore > 0.95 })
+        check(stereo(1f).all { it.vocalScore > 0.95 })
+        check(stereo(0.5f).all { it.vocalScore in 0.79..0.81 })
+        check(stereo(0f).all { it.vocalScore == 0.0 })
+        check(stereo(-1f).all { it.vocalScore == 0.0 && it.rms > 0.2 })
+    }
+
+    @Test
+    fun scoresCenteredBroadbandNoiseLow() {
+        val random = Random(34)
+        val pcm = FloatArray(2 * RATE) { random.nextFloat() * 0.6f - 0.3f }
+        val frames = MixFeatures.analyze(pcm).frames
+        check(frames.map { it.vocalScore }.average() < 0.35 && frames.all { it.vocalScore < 0.55 })
+    }
+
+    @Test
+    fun hpssRejectsAShortMidbandAttackOverSustainedBass() {
+        val pcm = FloatArray(2 * RATE) { i ->
+            val attack = if (i in RATE until RATE + RATE / 100) {
+                tone(i, 700.0, 0.4) + tone(i, 1400.0, 0.4) + tone(i, 2500.0, 0.4)
+            } else 0f
+            tone(i, 80.0, 0.05) + attack
+        }
+        val strongest = MixFeatures.analyze(pcm).frames.maxBy { it.rms }
+        check(strongest.rms > 0.1 && strongest.vocalScore < 0.1) { strongest }
     }
 
     @Test
@@ -56,7 +90,7 @@ class MixFeaturesTest {
         val beats = FloatArray(12) { it * 0.5f }
         val bars = MixFeatures.aggregateBars(frames, beats, floatArrayOf(), 6.0)
         check(bars.map { it.endSec } == listOf(2.0, 4.0, 6.0))
-        check(bars.all { !it.hasVocals && it.spectralFlux > 0.0 })
+        check(bars.all { it.vocalScore < 0.55 && it.spectralFlux > 0.0 })
         check(frames.any { it.spectralFlux == 0.0 } && frames.any { it.spectralFlux > 0.01 })
     }
 
@@ -82,7 +116,8 @@ class MixFeaturesTest {
         check(analysis.key == null && MixFeatures.analyze(floatArrayOf()).frames.isEmpty())
         check(analysis.frames.single() == MixFeatures.Frame(pcm.size / (2.0 * RATE), 0.0, 0.0, 0.0, 0.0))
         val bars = MixFeatures.aggregateBars(analysis.frames, floatArrayOf(), floatArrayOf(), 0.05)
-        check(bars.single().endSec == 0.05 && !bars.single().hasVocals)
+        check(bars.single().endSec == 0.05 && bars.single().vocalScore == 0.0)
+        check(MixFeatures.analyze(FloatArray(pcm.size * 2), channels = 2).frames.single().vocalScore == 0.0)
     }
 
     private fun tone(sample: Int, hz: Double, amplitude: Double): Float =

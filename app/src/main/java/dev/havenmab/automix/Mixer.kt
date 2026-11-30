@@ -2,7 +2,6 @@ package dev.havenmab.automix
 
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -10,9 +9,10 @@ import kotlin.math.sin
 object Mixer {
 
     const val SR = 44100
+    private const val BRIDGE_HIGH_FADE_SEC = 0.4
 
     internal class Preview(val plan: MixPlan, bDurationSec: Double) {
-        private val speed = if (plan.stretchTarget == StretchTarget.A_ONLY) plan.tempoRatio else 1.0
+        private val speed = aSpeed(plan.tempoRatio, plan.stretchTarget, plan.transitionMode)
         private val leadIn = minOf(2.0, plan.transitionStartSec / speed)
         private val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
         private val fadeSec = plan.transitionDurationSec
@@ -24,11 +24,12 @@ object Mixer {
         val bDecodeStartSec = plan.bSourceStartSec
         val bDecodeDurationSec = fadeSec + tailSec
 
-        fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double?): ShortArray =
+        fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double? = plan.bassHandoffAt): ShortArray =
             Mixer.render(
                 a, aLeadStart - aDecodeStartSec - plan.alignOffsetSec, b, bDecodeStartSec,
-                leadIn, fadeSec, speed, plan.curve, bassHandoffAt, tailSec,
-                bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec
+                leadIn, fadeSec, speed, plan.curve, bassHandoffAt ?: plan.bassHandoffAt, tailSec,
+                bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec,
+                transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null
             )
     }
 
@@ -46,9 +47,11 @@ object Mixer {
         tailSec: Double = 1.0,
         bPcmStartSec: Double = 0.0,
         stretchTarget: StretchTarget = StretchTarget.NONE,
-        alignOffsetSec: Double = 0.0
+        alignOffsetSec: Double = 0.0,
+        transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE,
+        splitBass: Boolean = bassHandoffAt != null || transitionMode == TransitionMode.BRIDGE
     ): ShortArray {
-        val speed = if (stretchTarget == StretchTarget.A_ONLY) tempoRatio else 1.0
+        val speed = aSpeed(tempoRatio, stretchTarget, transitionMode)
         val aAudio = Wsola.stretch(a, 1.0 / speed)
         val total = leadInSec + transSec + tailSec
         val outFrames = (total * SR).toInt()
@@ -57,53 +60,73 @@ object Mixer {
         var bFrame = ((bSourceStartSec - bPcmStartSec) * SR).roundToInt()
         val leadInFrames = (leadInSec * SR).roundToInt()
         val fadeFrames = transSec * SR
-        val lowPass = (1.0 - exp(-2.0 * PI * 200.0 / SR)).toFloat()
-        val handoffStart = (bassHandoffAt?.minus(0.125) ?: 0.0).coerceAtLeast(0.0)
-        val handoffEnd = (bassHandoffAt?.plus(0.125) ?: 1.0).coerceAtMost(1.0)
-        var aLowL = 0f
-        var aLowR = 0f
-        var bLowL = 0f
-        var bLowR = 0f
+        val bridge = transitionMode == TransitionMode.BRIDGE
+        val handoffFrame = (bassHandoffAt ?: 0.5).coerceIn(0.0, 1.0) * fadeFrames
+        val lowHalfWidth = minOf(fadeFrames / 8.0, handoffFrame, fadeFrames - handoffFrame)
+        val lowStart = if (bridge) handoffFrame.roundToInt().toDouble() else handoffFrame - lowHalfWidth
+        val lowEnd = if (bridge) lowStart else handoffFrame + lowHalfWidth
+        // 桥接的中高频交叉以换手点为中心，最长 400 毫秒。
+        val highWidth = if (bridge) minOf(BRIDGE_HIGH_FADE_SEC * SR, fadeFrames) else fadeFrames
+        val highStart = if (bridge) (handoffFrame - highWidth / 2.0).coerceIn(0.0, fadeFrames - highWidth) else 0.0
+        val highEnd = highStart + highWidth
+        val equalPower = splitBass || bridge || curve == MixCurve.EQUAL_POWER
+        val bands = if (splitBass) BandMixer() else null
 
         for (i in 0 until outFrames) {
-            val inTrans = when {
-                i < leadInFrames -> 0.0
-                fadeFrames == 0.0 -> 1.0
-                else -> ((i - leadInFrames) / fadeFrames).coerceAtMost(1.0)
-            }
-            val gainA = if (curve == MixCurve.LINEAR) (1.0 - inTrans).toFloat() else cos(inTrans * PI / 2).toFloat()
-            val gainB = if (curve == MixCurve.LINEAR) inTrans.toFloat() else sin(inTrans * PI / 2).toFloat()
+            val fadeFrame = i - leadInFrames
+            val inTrans = fadeProgress(fadeFrame, highStart, highEnd)
+            val gainA = if (equalPower) cos(inTrans * PI / 2) else 1.0 - inTrans
+            val gainB = if (equalPower) sin(inTrans * PI / 2) else inTrans
 
-            var aL = sample(aAudio, aPhase, 0)
-            var aR = sample(aAudio, aPhase, 1)
+            val aL = sample(aAudio, aPhase, 0)
+            val aR = sample(aAudio, aPhase, 1)
             aPhase += 1.0
 
-            var bL = 0f; var bR = 0f
-            if (i >= leadInFrames && bFrame in 0 until b.frames) {
-                val index = bFrame * b.channels
-                bL = b.samples[index]
-                bR = b.samples[index + minOf(1, b.channels - 1)]
+            var bL = 0f
+            var bR = 0f
+            if (fadeFrame >= 0) {
+                if (bFrame in 0 until b.frames) {
+                    val index = bFrame * b.channels
+                    bL = b.samples[index]
+                    bR = b.samples[index + minOf(1, b.channels - 1)]
+                }
                 bFrame++
             }
 
-            if (bassHandoffAt != null) {
-                // 交接点前后平滑移动低频增益，左右声道各自保留滤波状态。
-                val x = ((inTrans - handoffStart) / (handoffEnd - handoffStart)).coerceIn(0.0, 1.0).toFloat()
-                val handoff = x * x * (3f - 2f * x)
-                aLowL += lowPass * (aL - aLowL)
-                aLowR += lowPass * (aR - aLowR)
-                bLowL += lowPass * (bL - bLowL)
-                bLowR += lowPass * (bR - bLowR)
-                aL -= handoff * aLowL
-                aR -= handoff * aLowR
-                bL -= (1f - handoff) * bLowL
-                bR -= (1f - handoff) * bLowR
+            if (bands != null) {
+                val lowB = fadeProgress(fadeFrame, lowStart, lowEnd)
+                out[i * 2] = pack(bands.mix(0, aL, bL, lowB, gainA, gainB))
+                out[i * 2 + 1] = pack(bands.mix(1, aR, bR, lowB, gainA, gainB))
+            } else {
+                out[i * 2] = pack(aL * gainA + bL * gainB)
+                out[i * 2 + 1] = pack(aR * gainA + bR * gainB)
             }
-
-            out[i * 2] = pack(aL * gainA + bL * gainB)
-            out[i * 2 + 1] = pack(aR * gainA + bR * gainB)
         }
         return out
+    }
+
+    private class BandMixer {
+        private val a = Array(2) { Lr4Crossover(SR) }
+        private val b = Array(2) { Lr4Crossover(SR) }
+
+        fun mix(channel: Int, aSample: Float, bSample: Float, lowB: Double, highA: Double, highB: Double): Double {
+            val aBand = a[channel]
+            val bBand = b[channel]
+            aBand.process(aSample.toDouble())
+            bBand.process(bSample.toDouble())
+            val low = aBand.low * (1.0 - lowB) + bBand.low * lowB
+            val high = aBand.high * highA + bBand.high * highB
+            return low + high
+        }
+    }
+
+    private fun aSpeed(ratio: Double, target: StretchTarget, mode: TransitionMode): Double =
+        if (target == StretchTarget.A_ONLY && mode == TransitionMode.STRETCH) ratio else 1.0
+
+    private fun fadeProgress(frame: Int, start: Double, end: Double): Double = when {
+        frame < start -> 0.0
+        frame >= end -> 1.0
+        else -> (frame - start) / (end - start)
     }
 
     private fun sample(pcm: AudioDecoder.Pcm, pos: Double, ch: Int): Float {
@@ -117,8 +140,8 @@ object Mixer {
         return a + (b - a) * frac
     }
 
-    private fun pack(v: Float): Short {
+    private fun pack(v: Double): Short {
         // 直接限幅，避免在正常电平下改变音色。
-        return (v.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        return (v.toFloat().coerceIn(-1f, 1f) * 32767f).toInt().toShort()
     }
 }

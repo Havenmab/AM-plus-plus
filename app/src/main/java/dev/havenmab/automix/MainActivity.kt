@@ -161,7 +161,7 @@ class MainActivity : Activity() {
     }
 
     private fun planSummary(plan: MixPlan): String = String.format(
-        "A %.2f 秒开始淡出 · B 前奏从 %.2f 秒读入\n%d 小节 · %.2f 秒 · 速度 ×%.3f",
+        "A %.2f 秒开始淡出 · B 从 %.2f 秒原速读入\n%d 小节 · %.2f 秒 · A 速度 ×%.3f",
         plan.transitionStartSec, plan.bSourceStartSec, plan.transitionBars, plan.transitionDurationSec, plan.tempoRatio
     )
 
@@ -185,18 +185,21 @@ class MainActivity : Activity() {
             try {
                 val t0 = System.currentTimeMillis()
                 val transSec = plan.transitionDurationSec
-                val leadIn = minOf(2.0, plan.transitionStartSec)
                 val speed = plan.tempoRatio
+                val leadIn = minOf(2.0, plan.transitionStartSec / speed)
                 val bStart = plan.bSourceStartSec
-                val tailSec = ((tb.features.durationSec - bStart) / speed - transSec).coerceIn(0.0, 1.0)
-                val pcmA = decodeWindow(ta.uri, plan.transitionStartSec - leadIn, leadIn + transSec + 0.1)
-                // 给分析窗留少量前后文，减少 B 切入点附近的边界影响。
-                val bDecodeStart = (bStart - 0.15).coerceAtLeast(0.0)
-                val pcmB = decodeWindow(tb.uri, bDecodeStart, bStart - bDecodeStart + (transSec + tailSec) * speed + 0.15)
+                val tailSec = (tb.features.durationSec - bStart - transSec).coerceIn(0.0, 1.0)
+                val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
+                // 给 A 的分析窗留前后文，B 直接读入原速采样。
+                val aDecodeStart = (aLeadStart - 0.15).coerceAtLeast(0.0)
+                val aDuration = aLeadStart - aDecodeStart + (leadIn + transSec) * speed + 0.15
+                val pcmA = decodeWindow(ta.uri, aDecodeStart, aDuration)
+                val pcmB = decodeWindow(tb.uri, bStart, transSec + tailSec)
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
                 val mix = Mixer.render(
-                    pcmA, 0.0, pcmB, bStart, leadIn, transSec, speed, plan.curve, handoff, tailSec,
-                    bPcmStartSec = bDecodeStart
+                    pcmA, aLeadStart - aDecodeStart - plan.alignOffsetSec, pcmB, bStart,
+                    leadIn, transSec, speed, plan.curve, handoff, tailSec, bPcmStartSec = bStart,
+                    stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec
                 )
                 val renderMs = System.currentTimeMillis() - t0
 

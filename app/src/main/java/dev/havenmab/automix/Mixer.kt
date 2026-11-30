@@ -3,6 +3,7 @@ package dev.havenmab.automix
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** 离线渲染一段交叉淡化，可按规划位置交接两首歌的低频。 */
@@ -10,7 +11,7 @@ object Mixer {
 
     const val SR = 44100
 
-    /** bSourceStartSec 为歌曲时间，bPcmStartSec 为解码窗口第一帧对应的歌曲时间。 */
+    /** aStartSec 是应用对齐偏移前、A 相对解码窗口的试听起点。 */
     fun render(
         a: AudioDecoder.Pcm,
         aStartSec: Double,
@@ -22,14 +23,19 @@ object Mixer {
         curve: MixCurve,
         bassHandoffAt: Double?,
         tailSec: Double = 1.0,
-        bPcmStartSec: Double = 0.0
+        bPcmStartSec: Double = 0.0,
+        stretchTarget: StretchTarget = StretchTarget.NONE,
+        alignOffsetSec: Double = 0.0
     ): ShortArray {
-        val bAudio = Wsola.stretch(b, 1.0 / tempoRatio)
+        val speed = if (stretchTarget == StretchTarget.A_ONLY) tempoRatio else 1.0
+        val aAudio = Wsola.stretch(a, 1.0 / speed)
         val total = leadInSec + transSec + tailSec
         val outFrames = (total * SR).toInt()
         val out = ShortArray(outFrames * 2)
-        var aPhase = aStartSec * SR
-        var bPhase = (bSourceStartSec - bPcmStartSec) * SR / tempoRatio
+        var aPhase = (aStartSec + alignOffsetSec).coerceAtLeast(0.0) * SR / speed
+        var bFrame = ((bSourceStartSec - bPcmStartSec) * SR).roundToInt()
+        val leadInFrames = (leadInSec * SR).roundToInt()
+        val fadeFrames = transSec * SR
         val lowPass = (1.0 - exp(-2.0 * PI * 200.0 / SR)).toFloat()
         val handoffStart = (bassHandoffAt?.minus(0.125) ?: 0.0).coerceAtLeast(0.0)
         val handoffEnd = (bassHandoffAt?.plus(0.125) ?: 1.0).coerceAtMost(1.0)
@@ -39,24 +45,24 @@ object Mixer {
         var bLowR = 0f
 
         for (i in 0 until outFrames) {
-            val t = i.toDouble() / SR
             val inTrans = when {
-                t < leadInSec -> 0.0
-                t > leadInSec + transSec -> 1.0
-                else -> (t - leadInSec) / transSec
+                i < leadInFrames -> 0.0
+                fadeFrames == 0.0 -> 1.0
+                else -> ((i - leadInFrames) / fadeFrames).coerceAtMost(1.0)
             }
             val gainA = if (curve == MixCurve.LINEAR) (1.0 - inTrans).toFloat() else cos(inTrans * PI / 2).toFloat()
             val gainB = if (curve == MixCurve.LINEAR) inTrans.toFloat() else sin(inTrans * PI / 2).toFloat()
 
-            var aL = sample(a, aPhase, 0)
-            var aR = sample(a, aPhase, 1)
+            var aL = sample(aAudio, aPhase, 0)
+            var aR = sample(aAudio, aPhase, 1)
             aPhase += 1.0
 
             var bL = 0f; var bR = 0f
-            if (t >= leadInSec) {
-                bL = sample(bAudio, bPhase, 0)
-                bR = sample(bAudio, bPhase, 1)
-                bPhase += 1.0
+            if (i >= leadInFrames && bFrame in 0 until b.frames) {
+                val index = bFrame * b.channels
+                bL = b.samples[index]
+                bR = b.samples[index + minOf(1, b.channels - 1)]
+                bFrame++
             }
 
             if (bassHandoffAt != null) {
@@ -81,12 +87,12 @@ object Mixer {
 
     private fun sample(pcm: AudioDecoder.Pcm, pos: Double, ch: Int): Float {
         val frames = pcm.frames
-        if (pos < 0 || pos >= frames - 1) return 0f
+        if (pos < 0 || pos >= frames) return 0f
         val i0 = pos.toInt()
         val frac = (pos - i0).toFloat()
         val c = if (pcm.channels > ch) ch else 0
         val a = pcm.samples[i0 * pcm.channels + c]
-        val b = pcm.samples[(i0 + 1) * pcm.channels + c]
+        val b = pcm.samples[minOf(i0 + 1, frames - 1) * pcm.channels + c]
         return a + (b - a) * frac
     }
 

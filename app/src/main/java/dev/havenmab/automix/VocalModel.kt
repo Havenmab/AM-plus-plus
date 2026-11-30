@@ -53,7 +53,7 @@ internal class VocalModel private constructor(
                             val t0 = System.nanoTime()
                             session.run(inputs, outputs).use { inferenceNs += System.nanoTime() - t0 }
                             val energy = stft.vocalEnergy(output, frames)
-                            if (!energy.isFinite()) return null
+                            if (!energy.isFinite()) continue
                             normalize(energy, inputEnergy)
                         } else 0.0
                         chunks.add(Chunk(
@@ -65,9 +65,9 @@ internal class VocalModel private constructor(
                 }
             }
         } catch (_: OrtException) {
-            return null
+            // 已完成的分块仍可用于评分，剩余窗口由 HPSS 补齐。
         }
-        return if (isCurrent()) Result(chunks, inferenceNs / 1_000_000) else null
+        return if (isCurrent() && chunks.isNotEmpty()) Result(chunks, inferenceNs / 1_000_000) else null
     }
 
     override fun close() = session.close()

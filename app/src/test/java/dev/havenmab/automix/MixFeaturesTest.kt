@@ -11,6 +11,68 @@ class MixFeaturesTest {
     private val RATE = MixFeatures.SAMPLE_RATE
 
     @Test
+    fun windowFramesMatchTheWholeTrackOnTheAbsoluteTimeline() {
+        val pcm = FloatArray(2 * (4 * RATE + 137)) { i ->
+            val frame = i / 2
+            tone(frame, if (frame < 2 * RATE) 110.0 else 550.0, 0.22) + tone(frame, 1300.0, 0.03 * (1 + i % 2))
+        }
+        val whole = MixFeatures.analyze(pcm, 2)
+        for (range in listOf(MixFeatures.SampleWindow(0, 2 * RATE + 71), MixFeatures.SampleWindow(RATE + 137, pcm.size / 2))) {
+            val actual = MixFeatures.analyzeWindow(pcm, 2, range)
+            val expected = whole.frames.filter { it.timeSec >= range.startSec && it.timeSec < range.endSec }
+            check(actual.frames.isNotEmpty() && actual.frames.size == expected.size)
+            for ((a, b) in actual.frames.zip(expected)) {
+                check(a.timeSec == b.timeSec)
+                check(abs(a.rms - b.rms) < 1e-3 && abs(a.spectralFlux - b.spectralFlux) < 1e-3)
+                check(abs(a.vocalScore - b.vocalScore) < 1e-3 && abs(a.bassRatio - b.bassRatio) < 1e-3)
+            }
+            check(actual.loudness.integratedLufs == whole.loudness.integratedLufs)
+            check(actual.loudness.shortTerm == whole.loudness.shortTerm.filter {
+                val center = (it.startSec + it.endSec) * 0.5
+                center >= range.startSec && center < range.endSec
+            })
+            val bars = MixFeatures.aggregateBars(actual.frames, floatArrayOf(), floatArrayOf(2f, 4f),
+                pcm.size / (2.0 * RATE), range.startSec, range.endSec)
+            check(bars.first().startSec == range.startSec && bars.last().endSec == range.endSec)
+            val rms = MixFeatures.rmsWindows(pcm, 2, range)
+            check(rms.first().startSec == range.startSec && rms.last().endSec == range.endSec)
+        }
+        val longTrack = 180 * RATE
+        check(MixFeatures.analysisWindow(longTrack, true) == MixFeatures.SampleWindow(120 * RATE, longTrack))
+        check(MixFeatures.analysisWindow(longTrack, false) == MixFeatures.SampleWindow(0, 60 * RATE))
+    }
+
+    @Test
+    fun hpssOnlyRunsForFramesWithoutModelScores() {
+        val pcm = FloatArray(4 * RATE) { tone(it, 550.0, 0.24) }
+        val range = MixFeatures.analysisWindow(pcm.size, false)
+        var hpssCalls = 0
+        fun analyze(chunks: List<VocalModel.Chunk>): MixFeatures.Analysis {
+            hpssCalls = 0
+            return MixFeatures.analyzeWindow(pcm, 1, range, chunks) { hpssCalls++ }
+        }
+        fun bars(analysis: MixFeatures.Analysis, chunks: List<VocalModel.Chunk> = emptyList()) =
+            MixFeatures.aggregateBars(analysis.frames, floatArrayOf(), floatArrayOf(0f, 2f), 4.0, modelChunks = chunks)
+
+        val complete = listOf(VocalModel.Chunk(0.0, 4.0, 0.0))
+        val modeled = analyze(complete)
+        check(hpssCalls == 0 && bars(modeled, complete).all { it.vocalScore == 0.0 })
+
+        val fallback = analyze(emptyList())
+        check(hpssCalls == fallback.frames.size && bars(fallback).all { it.vocalScore > 0.95 })
+
+        val partial = listOf(VocalModel.Chunk(0.0, 3.0, 0.2))
+        val mixed = analyze(partial)
+        check(hpssCalls == mixed.frames.count { it.timeSec >= 3.0 })
+        check(mixed.frames.zip(fallback.frames).all { (a, b) ->
+            if (a.timeSec >= 3.0) abs(a.vocalScore - b.vocalScore) < 1e-3 else a.vocalScore == 0.0
+        })
+        val mixedBars = bars(mixed, partial)
+        check(abs(mixedBars.first().vocalScore - 0.2) < 1e-9)
+        check(mixedBars.last().vocalScore in 0.575..0.6) { mixedBars }
+    }
+
+    @Test
     fun combinesSixSecondScoresAcrossFourAndEightSecondBars() {
         fun bar(from: Double, to: Double) = MixFeatures.Bar(from, to, 0.2, 0.0, 0.4, 0.0)
         val chunks = listOf(VocalModel.Chunk(0.0, 6.0, 0.8), VocalModel.Chunk(6.0, 12.0, 0.2))

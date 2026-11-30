@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.havenmab.automix.AnalysisTiming.Stage
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToLong
@@ -25,7 +26,7 @@ class MainActivity : Activity() {
         val previewPcm: PreviewPcm? = null,
         val vocal: VocalModel.Result? = null
     )
-    private data class Transition(val a: Track, val b: Track, val plan: MixPlan)
+    private data class Transition(val a: Track, val b: Track, val plan: MixPlan, val timing: AnalysisTiming.Result)
 
     private class Selection(val uri: Uri) {
         // 由串行分析线程访问，换歌时替换整个选择。
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private var selectionA: Selection? = null
     private var selectionB: Selection? = null
     private var transition: Transition? = null
+    private var previousMode = TransitionMode.STRETCH
     @Volatile private var analysisRevision = 0
     @Volatile private var playbackRevision = 0
 
@@ -89,8 +91,8 @@ class MainActivity : Activity() {
         tempoSyncBox.setOnCheckedChangeListener { _, _ ->
             val current = transition ?: return@setOnCheckedChangeListener
             stopPlayback()
-            val plan = setTransition(current.a, current.b)
-            log.text = planSummary(plan) + "\n" + vocalSummary(current.a, current.b) + "\n" + plan.reason
+            val plan = setTransition(current.a, current.b, current.timing)
+            log.text = analysisSummary(current.a, current.b, current.timing, plan)
         }
     }
 
@@ -116,6 +118,7 @@ class MainActivity : Activity() {
         }
         analysisRevision++
         transition = null
+        previousMode = TransitionMode.STRETCH
         btnPlay.isEnabled = false
         btnPlay.text = "试听过渡"
         stopPlayback()
@@ -129,43 +132,36 @@ class MainActivity : Activity() {
         btnPlay.isEnabled = false
         btnPlay.text = "试听过渡"
         stopPlayback()
-        log.text = "分析中…（Beat This! 推理与音频特征）"
+        log.text = "分析中…（Beat This! 推理与音频特征）\n" + windowStatus()
         io.execute {
             fun isCurrent() = revision == analysisRevision
             if (!isCurrent()) return@execute
             try {
-                val t0 = System.currentTimeMillis()
+                val timing = AnalysisTiming()
                 val cachedA = selectedA.analyzed
                 val cachedB = selectedB.analyzed
-                val needsAnalysis = cachedA == null || cachedB == null
                 val (a, b) = if (cachedA != null && cachedB != null) cachedA to cachedB else {
-                    BeatModel(this).use { model ->
-                        val a = cachedA ?: analyzeOne(selectedA.uri, model)
-                        if (!isCurrent()) return@execute
-                        a to (cachedB ?: analyzeOne(selectedB.uri, model))
+                    val model = timing.measure(Stage.BEATS) { BeatModel(this) }
+                    try {
+                        val a = cachedA ?: analyzeOne(selectedA.uri, model, tail = true, timing, ::isCurrent) ?: return@execute
+                        val b = cachedB ?: analyzeOne(selectedB.uri, model, tail = false, timing, ::isCurrent) ?: return@execute
+                        a to b
+                    } finally {
+                        timing.measure(Stage.BEATS) { model.close() }
                     }
                 }
                 if (!isCurrent()) return@execute
                 val playable = a.features.bpm > 0 && b.features.bpm > 0 &&
                     a.features.durationSec > 0 && b.features.durationSec > 0
-                val model = if (playable && needsAnalysis) vocalModel.value else null
-                if (model != null) runOnUiThread {
-                    if (isCurrent()) log.text = "分析中…（MDX 人声推理）"
+                if (playable) {
+                    selectedA.analyzed = a
+                    selectedB.analyzed = b
                 }
-                val ta = if (model != null && cachedA == null) analyzeVocals(a, model, tail = true, isCurrent = ::isCurrent) else a
-                if (!isCurrent()) return@execute
-                if (playable) selectedA.analyzed = ta
-                val tb = if (model != null && cachedB == null) analyzeVocals(b, model, tail = false, isCurrent = ::isCurrent) else b
-                if (!isCurrent()) return@execute
-                if (playable) selectedB.analyzed = tb
-                val dt = (System.currentTimeMillis() - t0) / 1000.0
+                val elapsed = timing.result()
                 runOnUiThread {
                     if (!isCurrent()) return@runOnUiThread
-                    val plan = if (playable) setTransition(ta, tb) else null
-                    log.text = trackSummary("A", ta.features) + "\n" + trackSummary("B", tb.features) +
-                        String.format("\n分析耗时 %.1f s", dt) +
-                        (if (plan == null) "\n节拍检测失败" else
-                            "\n" + vocalSummary(ta, tb) + "\n" + planSummary(plan) + "\n" + plan.reason)
+                    val plan = if (playable) setTransition(a, b, elapsed) else null
+                    log.text = analysisSummary(a, b, elapsed, plan)
                 }
             } catch (t: Throwable) {
                 val msg = t.message ?: t.javaClass.simpleName
@@ -174,52 +170,76 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun analyzeOne(uri: Uri, model: BeatModel): Track {
-        val pcm = AudioDecoder.decode(this, uri, MixFeatures.SAMPLE_RATE, 2)
+    private fun analyzeOne(
+        uri: Uri, model: BeatModel, tail: Boolean, timing: AnalysisTiming, isCurrent: () -> Boolean
+    ): Track? {
+        if (!isCurrent()) return null
+        val pcm = timing.measure(Stage.DECODE) { AudioDecoder.decode(this, uri, MixFeatures.SAMPLE_RATE, 2) }
+        if (!isCurrent()) return null
         // 节拍模型沿用首声道，特征分析用双声道计算中置与侧向能量。
-        val mono = FloatArray(pcm.frames) { pcm.samples[it * pcm.channels] }
-        val res = model.analyze(mono)
+        val res = timing.measure(Stage.BEATS) { model.analyze(FloatArray(pcm.frames) { pcm.samples[it * pcm.channels] }) }
+        if (!isCurrent()) return null
         val durationSec = pcm.seconds()
-        val features = MixFeatures.analyze(pcm.samples, pcm.channels)
-        val bars = MixFeatures.aggregateBars(features.frames, res.beats, res.downbeats, durationSec)
-        return Track(uri, MixPlanner.Track(
-            res.bpm, res.beats, res.downbeats, bars, features.key, durationSec,
-            MixFeatures.firstAudibleSec(pcm.samples, pcm.channels), MixFeatures.rmsWindows(pcm.samples, pcm.channels),
-            features.loudness
-        ))
-    }
+        val range = MixFeatures.analysisWindow(pcm.frames, tail)
+        val mdx = if (pcm.frames > 0) timing.measure(Stage.VOCAL) { vocalModel.value } else null
+        val vocalPcm = if (mdx != null) {
+            runOnUiThread { if (isCurrent()) log.text = "分析中…（MDX 人声推理）\n" + windowStatus() }
+            timing.measure(Stage.DECODE) { decodeVocalWindow(uri, range, tail) }
+        } else null
+        if (!isCurrent()) return null
+        val vocal = if (mdx != null && vocalPcm != null) timing.measure(Stage.VOCAL) {
+            mdx.analyze(vocalPcm.pcm, vocalPcm.startSec, isCurrent)
+        } else null
+        if (!isCurrent()) return null
 
-    private fun analyzeVocals(track: Track, model: VocalModel, tail: Boolean, isCurrent: () -> Boolean): Track {
-        if (!isCurrent()) return track
-        val total = PreviewPcm.frame(track.features.durationSec)
-        val frames = minOf(total, (VocalModel.WINDOW_SECONDS * Mixer.SR).toLong())
-        if (frames <= 0) return track
-        val first = if (tail) total - frames else 0L
-        val decoded = try {
-            decodeWindow(track.uri, PreviewPcm.seconds(first), PreviewPcm.seconds(frames))
-        } catch (_: Exception) {
-            return track
+        val features = timing.measure(Stage.FEATURES) {
+            val chunks = vocal?.chunks.orEmpty()
+            val analysis = MixFeatures.analyzeWindow(pcm.samples, pcm.channels, range, chunks)
+            MixPlanner.Track(
+                res.bpm, res.beats, res.downbeats,
+                MixFeatures.aggregateBars(analysis.frames, res.beats, res.downbeats, durationSec, range.startSec, range.endSec, chunks),
+                analysis.key, durationSec,
+                MixFeatures.firstAudibleSec(pcm.samples, pcm.channels, range),
+                MixFeatures.rmsWindows(pcm.samples, pcm.channels, range),
+                analysis.loudness, range.startSec, range.endSec
+            )
         }
-        if (decoded.frames == 0 || !isCurrent()) return track
-        // 裁掉解码器在窗口边缘多给的采样，避免刚满两块时再推理一个残块。
-        val pcm = if (decoded.frames > frames) decoded.copy(samples = decoded.samples.copyOf(2 * frames.toInt())) else decoded
-        val window = PreviewPcm(first, pcm)
-        val vocal = model.analyze(window.pcm, window.startSec, isCurrent)
-        return track.copy(
-            features = track.features.copy(bars = MixFeatures.withModelVocalScores(track.features.bars, vocal?.chunks)),
-            previewPcm = window,
-            vocal = vocal
-        )
+        return Track(uri, features, vocalPcm, vocal)
     }
 
-    private fun setTransition(a: Track, b: Track): MixPlan {
-        val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked)
-        transition = Transition(a, b, plan)
+    private fun decodeVocalWindow(uri: Uri, range: MixFeatures.SampleWindow, tail: Boolean): PreviewPcm? {
+        val start = PreviewPcm.frame(range.startSec)
+        val end = PreviewPcm.frame(range.endSec)
+        // 保留模型的推理时长，窗口其余部分由 HPSS 评分。
+        val frames = minOf(end - start, VocalModel.WINDOW_SECONDS.toLong() * Mixer.SR).toInt()
+        val first = if (tail) end - frames else start
+        val decoded = try {
+            decodeWindow(uri, PreviewPcm.seconds(first), PreviewPcm.seconds(frames.toLong()))
+        } catch (_: Exception) {
+            return null
+        }
+        if (decoded.frames == 0) return null
+        // 裁掉解码器在窗口边缘多给的采样，避免恰好满块时再推理一个残块。
+        val pcm = if (decoded.frames > frames) decoded.copy(samples = decoded.samples.copyOf(2 * frames)) else decoded
+        return PreviewPcm(first, pcm)
+    }
+
+    private fun setTransition(a: Track, b: Track, timing: AnalysisTiming.Result): MixPlan {
+        val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked, previousMode = previousMode)
+        if (plan.transitionMode != TransitionMode.CROSSFADE) previousMode = plan.transitionMode
+        transition = Transition(a, b, plan, timing)
         bassBox.isChecked = plan.bassHandoffAt != null
         btnPlay.text = "试听过渡"
         btnPlay.isEnabled = true
         return plan
     }
+
+    private fun windowStatus(): String = "特征窗口：A 尾段 / B 前段，各最多 ${MixFeatures.WINDOW_SECONDS}s"
+
+    private fun analysisSummary(a: Track, b: Track, timing: AnalysisTiming.Result, plan: MixPlan?): String =
+        trackSummary("A", a.features) + "\n" + trackSummary("B", b.features) + "\n" + timing.statusLine() +
+            "\n" + windowStatus() + (if (plan == null) "\n节拍检测失败" else
+            "\n" + vocalSummary(a, b) + "\n" + planSummary(plan) + "\n" + plan.reason)
 
     private fun planSummary(plan: MixPlan): String {
         val vocalB = plan.vocalStartBSec?.let { String.format(Locale.ROOT, "%.2fs", it) } ?: "—"
@@ -242,17 +262,11 @@ class MainActivity : Activity() {
     }
 
     private fun vocalSummary(a: Track, b: Track): String {
-        fun score(track: Track, tail: Boolean): Double {
-            track.vocal?.chunks?.maxOfOrNull { it.score }?.let { return it }
-            val duration = track.features.durationSec
-            val start = if (tail) (duration - VocalModel.WINDOW_SECONDS).coerceAtLeast(0.0) else 0.0
-            val end = minOf(duration, start + VocalModel.WINDOW_SECONDS)
-            return track.features.bars.filter { it.startSec < end && it.endSec > start }.maxOfOrNull { it.vocalScore } ?: 0.0
-        }
+        fun score(track: Track): Double = track.features.bars.maxOfOrNull { it.vocalScore } ?: 0.0
         val results = listOfNotNull(a.vocal, b.vocal)
         val method = if (results.isEmpty()) "HPSS" else "${results.sumOf { it.inferenceMs }}ms"
-        val ep = if (method == "model") " ep=" + VocalModel.epName else ""
-        return String.format(Locale.ROOT, "vocal: model=%s%s A=%.2f B=%.2f", method, ep, score(a, true), score(b, false))
+        val ep = if (results.isNotEmpty()) " ep=" + VocalModel.epName else ""
+        return String.format(Locale.ROOT, "vocal: model=%s%s A=%.2f B=%.2f", method, ep, score(a), score(b))
     }
 
     private fun playTransition() {

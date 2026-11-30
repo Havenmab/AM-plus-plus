@@ -10,6 +10,7 @@ import kotlin.math.sqrt
 
 object MixFeatures {
     const val SAMPLE_RATE = 22050
+    const val WINDOW_SECONDS = 60
     private const val FRAME = 4096
     private const val HOP = 1024
     private const val HPSS_TIME_RADIUS = 4
@@ -42,6 +43,16 @@ object MixFeatures {
 
     data class Analysis(val frames: List<Frame>, val key: Key?, val loudness: LoudnessAnalysis)
 
+    internal data class SampleWindow(val startFrame: Int, val endFrame: Int) {
+        val startSec: Double get() = startFrame.toDouble() / SAMPLE_RATE
+        val endSec: Double get() = endFrame.toDouble() / SAMPLE_RATE
+    }
+
+    internal fun analysisWindow(sampleFrames: Int, tail: Boolean): SampleWindow {
+        val length = minOf(sampleFrames, WINDOW_SECONDS * SAMPLE_RATE)
+        return if (tail) SampleWindow(sampleFrames - length, sampleFrames) else SampleWindow(0, length)
+    }
+
     data class LoudnessWindow(val startSec: Double, val endSec: Double, val lufs: Double)
 
     data class LoudnessAnalysis(val integratedLufs: Double, val shortTerm: List<LoudnessWindow>) {
@@ -61,12 +72,14 @@ object MixFeatures {
 
     data class RmsWindow(val startSec: Double, val endSec: Double, val rms: Double)
 
-    fun rmsWindows(samples: FloatArray, channels: Int = 1): List<RmsWindow> = buildList {
+    fun rmsWindows(samples: FloatArray, channels: Int = 1): List<RmsWindow> =
+        rmsWindows(samples, channels, SampleWindow(0, frameCount(samples, channels)))
+
+    internal fun rmsWindows(samples: FloatArray, channels: Int, range: SampleWindow): List<RmsWindow> = buildList {
         // 短窗能分辨小节内部的静音，也便于比较两首歌在同一输出时刻的电平。
         val block = SAMPLE_RATE / 20
-        val frames = frameCount(samples, channels)
-        for (start in 0 until frames step block) {
-            val end = minOf(start + block, frames)
+        for (start in range.startFrame until range.endFrame step block) {
+            val end = minOf(start + block, range.endFrame)
             val rms = sqrt(meanSquare(samples, start * channels, end * channels))
             add(RmsWindow(start.toDouble() / SAMPLE_RATE, end.toDouble() / SAMPLE_RATE, rms))
         }
@@ -77,12 +90,14 @@ object MixFeatures {
     private val majorProfile = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
     private val minorProfile = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
-    fun firstAudibleSec(samples: FloatArray, channels: Int = 1): Double {
+    fun firstAudibleSec(samples: FloatArray, channels: Int = 1): Double =
+        firstAudibleSec(samples, channels, SampleWindow(0, frameCount(samples, channels)))
+
+    internal fun firstAudibleSec(samples: FloatArray, channels: Int, range: SampleWindow): Double {
         // 用 10 毫秒的 PCM 窗找片头有效音频。阈值固定在 -60 dBFS，保留安静的前奏。
         val block = SAMPLE_RATE / 100
-        val frames = frameCount(samples, channels)
-        for (start in 0 until frames step block) {
-            val end = minOf(start + block, frames)
+        for (start in range.startFrame until range.endFrame step block) {
+            val end = minOf(start + block, range.endFrame)
             if (meanSquare(samples, start * channels, end * channels) >= 1e-6) {
                 val time = start.toDouble() / SAMPLE_RATE
                 return if (time < 0.05) 0.0 else time
@@ -103,7 +118,10 @@ object MixFeatures {
     }
 
     /** 400 毫秒响度曲线每 100 毫秒取样一次。没有通过门限的完整窗时，整曲响度为负无穷。 */
-    fun loudness(samples: FloatArray, channels: Int = 1, sampleRate: Int = SAMPLE_RATE): LoudnessAnalysis {
+    fun loudness(samples: FloatArray, channels: Int = 1, sampleRate: Int = SAMPLE_RATE): LoudnessAnalysis =
+        loudness(samples, channels, sampleRate, SampleWindow(0, frameCount(samples, channels)))
+
+    private fun loudness(samples: FloatArray, channels: Int, sampleRate: Int, range: SampleWindow): LoudnessAnalysis {
         require(sampleRate > 3364) { "采样率不足以计算 K 加权" }
         val frames = frameCount(samples, channels)
         val windowFrames = Loudness.blockFrames(sampleRate)
@@ -112,11 +130,12 @@ object MixFeatures {
         val left = KWeighting(sampleRate)
         val right = if (channels == 2) KWeighting(sampleRate) else null
         val powers = DoubleArray(1 + (frames - windowFrames) / hopFrames)
-        val curve = ArrayList<LoudnessWindow>(powers.size)
+        val curve = ArrayList<LoudnessWindow>()
         val history = DoubleArray(windowFrames)
         var windowPower = 0.0
         var slot = 0
         var end = windowFrames
+        var block = 0
         for (frame in 0 until frames) {
             val index = frame * channels
             var power = left.power(samples[index].toDouble())
@@ -127,12 +146,16 @@ object MixFeatures {
             if (++slot == windowFrames) slot = 0
             if (frame + 1 == end) {
                 val meanPower = windowPower / windowFrames
-                powers[curve.size] = meanPower
-                curve.add(LoudnessWindow(
-                    (end - windowFrames).toDouble() / sampleRate,
-                    end.toDouble() / sampleRate,
-                    Loudness.lufs(meanPower)
-                ))
+                powers[block++] = meanPower
+                // 整曲门控响度用于增益匹配，短期曲线只保留过渡窗口中的采样。
+                val center = end - windowFrames / 2.0
+                if (center >= range.startFrame && center < range.endFrame) {
+                    curve.add(LoudnessWindow(
+                        (end - windowFrames).toDouble() / sampleRate,
+                        end.toDouble() / sampleRate,
+                        Loudness.lufs(meanPower)
+                    ))
+                }
                 end += hopFrames
             }
         }
@@ -140,23 +163,61 @@ object MixFeatures {
     }
 
     /** 接收 22050 Hz 的单声道或交错立体声 PCM。 */
-    fun analyze(samples: FloatArray, channels: Int = 1): Analysis {
+    fun analyze(samples: FloatArray, channels: Int = 1): Analysis =
+        analyzeWindow(samples, channels, SampleWindow(0, frameCount(samples, channels)))
+
+    internal fun analyzeWindow(
+        samples: FloatArray,
+        channels: Int,
+        range: SampleWindow,
+        modelChunks: List<VocalModel.Chunk> = emptyList(),
+        onHpssFrame: (() -> Unit)? = null
+    ): Analysis {
         val sampleFrames = frameCount(samples, channels)
-        val frames = ArrayList<Frame>()
+        require(range.startFrame in 0..range.endFrame && range.endFrame <= sampleFrames)
+        val lastIndex = when {
+            sampleFrames == 0 -> -1
+            sampleFrames < FRAME -> 0
+            else -> (sampleFrames - FRAME) / HOP + 1
+        }
+        fun sampleCount(index: Int) = minOf(FRAME, sampleFrames - index * HOP)
+        fun frameCenter(index: Int) = index * HOP + sampleCount(index) / 2.0
+        fun firstAtOrAfter(sample: Int): Int {
+            var lo = 0
+            var hi = lastIndex + 1
+            while (lo < hi) {
+                val mid = (lo + hi) / 2
+                if (frameCenter(mid) < sample) lo = mid + 1 else hi = mid
+            }
+            return lo
+        }
+        // 窗口复用整曲的帧网格，谱通量与 HPSS 在边缘仍可读取相邻帧。
+        val first = firstAtOrAfter(range.startFrame)
+        val end = firstAtOrAfter(range.endFrame)
+        if (first == end) return Analysis(emptyList(), null, loudness(samples, channels, SAMPLE_RATE, range))
+        val frames = ArrayList<Frame>(end - first)
+        val fallback = BooleanArray(end - first) {
+            !hasModelScore(modelChunks, frameCenter(first + it) / SAMPLE_RATE)
+        }
+        val hpss = if (fallback.any { it }) Hpss() else null
+        val contextStart = maxOf(0, first - if (hpss != null) HPSS_TIME_RADIUS else 1)
+        val contextEnd = minOf(lastIndex, end - 1 + if (hpss != null) HPSS_TIME_RADIUS else 0)
         val real = DoubleArray(FRAME)
         val imaginary = DoubleArray(FRAME)
         val power = DoubleArray(FRAME / 2 + 1)
         val previous = DoubleArray(power.size)
         val chroma = DoubleArray(12)
         val frameChroma = DoubleArray(12)
-        val hpss = Hpss()
         fun fillVocalScore(index: Int) {
-            val score = hpss.vocalScore(index, frames.lastIndex)
-            if (score > 0.0) frames[index] = frames[index].copy(vocalScore = score)
+            if (hpss == null || index !in first until end || !fallback[index - first]) return
+            onHpssFrame?.invoke()
+            val score = hpss.vocalScore(index, lastIndex)
+            val localIndex = index - first
+            if (score > 0.0) frames[localIndex] = frames[localIndex].copy(vocalScore = score)
         }
-        var offset = 0
-        while (offset < sampleFrames) {
-            val count = minOf(FRAME, sampleFrames - offset)
+        for (frameIndex in contextStart..contextEnd) {
+            val offset = frameIndex * HOP
+            val count = sampleCount(frameIndex)
             var midEnergy = 0.0
             var sideEnergy = 0.0
             imaginary.fill(0.0)
@@ -173,23 +234,24 @@ object MixFeatures {
             }
             for (i in count until FRAME) real[fft.reversedIndex(i)] = 0.0
             fft.transformBitReversed(real, imaginary)
-            val frameIndex = frames.size
-            val spectrum = hpss.spectrum(frameIndex)
+            val spectrum = hpss?.spectrum(frameIndex)
             val stereoEnergy = midEnergy + sideEnergy
-            spectrum.midDominance = when {
-                channels == 1 -> 1.0
-                stereoEnergy == 0.0 -> 0.0
-                else -> ((midEnergy - sideEnergy) / stereoEnergy).coerceIn(0.0, 1.0)
+            if (spectrum != null) {
+                spectrum.midDominance = when {
+                    channels == 1 -> 1.0
+                    stereoEnergy == 0.0 -> 0.0
+                    else -> ((midEnergy - sideEnergy) / stereoEnergy).coerceIn(0.0, 1.0)
+                }
+                spectrum.magnitude[0] = abs(real[0])
             }
             var flux = 0.0
             var total = 0.0
             var peak = 0.0
             var bass = 0.0
-            spectrum.magnitude[0] = abs(real[0])
             for (bin in 1 until power.size) {
                 val energy = real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
                 val magnitude = sqrt(energy)
-                spectrum.magnitude[bin] = magnitude
+                if (spectrum != null) spectrum.magnitude[bin] = magnitude
                 val hz = bin.toDouble() * SAMPLE_RATE / FRAME
                 power[bin] = energy
                 flux += (magnitude - previous[bin]).coerceAtLeast(0.0) / FRAME
@@ -198,23 +260,23 @@ object MixFeatures {
                 peak = maxOf(peak, energy)
                 if (hz < 200.0) bass += energy
             }
-            val rms = sqrt(stereoEnergy / count)
-            if (rms >= 0.002) accumulateChroma(power, total, peak, frameChroma, chroma)
-            frames.add(
-                Frame(
-                    (offset + count / 2.0) / SAMPLE_RATE,
-                    rms,
-                    flux,
-                    0.0,
-                    if (total > 0.0) bass / total else 0.0
+            if (frameIndex in first until end) {
+                val rms = sqrt(stereoEnergy / count)
+                if (rms >= 0.002) accumulateChroma(power, total, peak, frameChroma, chroma)
+                frames.add(
+                    Frame(
+                        frameCenter(frameIndex) / SAMPLE_RATE,
+                        rms,
+                        flux,
+                        0.0,
+                        if (total > 0.0) bass / total else 0.0
+                    )
                 )
-            )
-            if (frameIndex >= HPSS_TIME_RADIUS) fillVocalScore(frameIndex - HPSS_TIME_RADIUS)
-            if (count < FRAME) break
-            offset += HOP
+            }
+            fillVocalScore(frameIndex - HPSS_TIME_RADIUS)
         }
-        for (index in maxOf(0, frames.size - HPSS_TIME_RADIUS) until frames.size) fillVocalScore(index)
-        return Analysis(frames, estimateKey(chroma), loudness(samples, channels))
+        for (index in maxOf(first, contextEnd - HPSS_TIME_RADIUS + 1) until end) fillVocalScore(index)
+        return Analysis(frames, estimateKey(chroma), loudness(samples, channels, SAMPLE_RATE, range))
     }
 
     private class Spectrum {
@@ -266,35 +328,43 @@ object MixFeatures {
         }
     }
 
-    fun aggregateBars(
+    internal fun aggregateBars(
         frames: List<Frame>,
         beats: FloatArray,
         downbeats: FloatArray,
-        durationSec: Double
+        durationSec: Double,
+        fromSec: Double = 0.0,
+        toSec: Double = durationSec,
+        modelChunks: List<VocalModel.Chunk> = emptyList()
     ): List<Bar> {
-        if (durationSec <= 0.0 || !durationSec.isFinite()) return emptyList()
-        val boundaries = (listOf(0.0) + barStarts(beats, downbeats, durationSec) + durationSec).distinct()
+        if (durationSec <= 0.0 || !durationSec.isFinite() || fromSec >= toSec) return emptyList()
+        val boundaries = listOf(fromSec) + barStarts(beats, downbeats, durationSec)
+            .filter { it > fromSec && it < toSec } + toSec
         val levels = frames.map { it.rms }.sorted()
         val reference = if (levels.isEmpty()) 0.0 else levels[(levels.lastIndex * 0.85).toInt()]
         val vocalFloor = maxOf(0.002, reference * 0.12)
-        var frameIndex = 0
-        return boundaries.zipWithNext { start, end ->
+        var frameIndex = frames.indexOfFirst { it.timeSec >= fromSec }.let { if (it >= 0) it else frames.size }
+        val bars = boundaries.zipWithNext { start, end ->
             var squares = 0.0
             var flux = 0.0
             var bass = 0.0
-            val vocalScores = ArrayList<Double>()
+            var count = 0
+            val fallbackScores = ArrayList<Double>()
             while (frameIndex < frames.size && frames[frameIndex].timeSec < end) {
                 val frame = frames[frameIndex++]
                 val energy = frame.rms * frame.rms
                 squares += energy
                 flux += frame.spectralFlux
                 bass += energy * frame.bassRatio
-                vocalScores.add(if (frame.rms >= vocalFloor) frame.vocalScore else 0.0)
+                count++
+                if (!hasModelScore(modelChunks, frame.timeSec)) {
+                    fallbackScores.add(if (frame.rms >= vocalFloor) frame.vocalScore else 0.0)
+                }
             }
-            val count = vocalScores.size
-            // 取最高的 40% 帧中最低的分数，交给规划器判断人声是否持续。
-            vocalScores.sortDescending()
-            val vocalScore = if (count > 0) vocalScores[ceil(count * 0.40).toInt() - 1] else 0.0
+            // 只从未覆盖的帧取分位数，随后按小节内的覆盖时长合并模型分数。
+            fallbackScores.sortDescending()
+            val vocalScore = if (fallbackScores.isEmpty()) 0.0 else
+                fallbackScores[ceil(fallbackScores.size * 0.40).toInt() - 1]
             Bar(
                 start, end,
                 if (count > 0) sqrt(squares / count) else 0.0,
@@ -303,7 +373,11 @@ object MixFeatures {
                 if (squares > 0.0) bass / squares else 0.0
             )
         }
+        return withModelVocalScores(bars, modelChunks)
     }
+
+    private fun hasModelScore(chunks: List<VocalModel.Chunk>, timeSec: Double): Boolean =
+        chunks.any { timeSec >= it.startSec && timeSec < it.endSec }
 
     internal fun withModelVocalScores(bars: List<Bar>, chunks: List<VocalModel.Chunk>?): List<Bar> {
         if (chunks.isNullOrEmpty()) return bars

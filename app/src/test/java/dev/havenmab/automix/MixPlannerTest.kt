@@ -27,10 +27,10 @@ class MixPlannerTest {
             .copy(downbeats = floatArrayOf(2f, 4f, 6f))
         val plan = MixPlanner.plan(a, b)
         check(plan.bSourceStartSec == 0.0 && plan.bStartSec == plan.transitionStartSec) { plan }
-        check(plan.transitionBars == 4) { plan }
+        check(plan.transitionBars == 5) { plan }
         check(plan.transitionStartSec + plan.transitionDurationSec < a.durationSec)
         check(plan.bSourceStartSec + plan.transitionDurationSec <= 12.0 - 0.15)
-        check(plan.transitionDurationSec == 8.0)
+        check(plan.transitionDurationSec == 10.0)
         check("末段人声后" in plan.reason && "前奏第一帧" in plan.reason)
     }
 
@@ -39,7 +39,7 @@ class MixPlannerTest {
         val a = track(vocals = { true })
         val b = track(vocals = { it >= 4 })
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 2 && plan.bSourceStartSec == 0.0) { plan }
+        check(plan.transitionBars == 3 && plan.bSourceStartSec == 0.0) { plan }
         check("B 的 intro 过短" in plan.reason)
     }
 
@@ -47,17 +47,23 @@ class MixPlannerTest {
     fun handlesUnavoidableVocals() {
         val a = track(vocals = { true }, key = cMajor)
         val plan = MixPlanner.plan(a, a)
-        check(plan.transitionBars == 2 && plan.curve == MixCurve.LINEAR) { plan }
+        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.5 && plan.curve == MixCurve.LINEAR) { plan }
         check("人声" in plan.reason)
     }
 
     @Test
-    fun usesCircleOfFifths() {
+    fun usesCamelotDistanceForHarmonicOverlap() {
         val a = track(key = cMajor)
-        check(MixPlanner.plan(a, track(key = MixFeatures.Key(7, true))).transitionBars == 32)
+        val adjacent = MixPlanner.plan(a, track(key = MixFeatures.Key(7, true)))
+        check(adjacent.transitionBars == 32 && adjacent.harmonicOverlap == HarmonicOverlap.FULL) { adjacent }
+        check(adjacent.bassHandoffAt == null)
         check(MixPlanner.plan(a, track(key = MixFeatures.Key(9, false))).transitionBars == 32)
         check(MixPlanner.plan(a, track()).transitionBars == 16)
-        check(MixPlanner.plan(a, track(key = MixFeatures.Key(6, true))).transitionBars == 16)
+        val intermediate = MixPlanner.plan(a, track(key = MixFeatures.Key(2, true)))
+        check(intermediate.transitionBars == 8 && intermediate.harmonicOverlap == HarmonicOverlap.BASS_HANDOFF) { intermediate }
+        check(intermediate.bassHandoffAt != null)
+        val distant = MixPlanner.plan(a, track(key = MixFeatures.Key(6, true)))
+        check(distant.transitionBars == 4 && distant.harmonicOverlap == HarmonicOverlap.FILTERED) { distant }
     }
 
     @Test
@@ -79,7 +85,7 @@ class MixPlannerTest {
         val a = track(bpm = 120.0, duration = 6.9)
         val b = track(bpm = 132.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 2 && plan.transitionMode == TransitionMode.BRIDGE) { plan }
+        check(plan.transitionBars == 3 && plan.transitionMode == TransitionMode.BRIDGE) { plan }
         val handoffSec = checkNotNull(plan.bassHandoffAt) * plan.transitionDurationSec
         check(a.downbeats.any { abs(it - (plan.transitionStartSec + handoffSec)) < 1e-8 }) { plan }
         check(b.downbeats.any { abs(it - (plan.bSourceStartSec + handoffSec)) < 1e-8 }) { plan }
@@ -119,13 +125,12 @@ class MixPlannerTest {
     @Test
     fun choosesLargestWholeBarCandidateWithinVocalAndWindowBudgets() {
         val a = track(key = cMajor, duration = 180.0).copy(analyzedFromSec = 120.0)
-        val allowed = setOf(2, 4, 8, 16, 32)
-        for ((vocalStart, expected) in listOf(0 to 2, 6 to 2, 12 to 4, 20 to 8, 40 to 16, 60 to 16)) {
+        for ((vocalStart, expected) in listOf(0 to 0, 6 to 2, 12 to 5, 20 to 9, 40 to 19, 60 to 29)) {
             val b = track(key = cMajor, duration = 180.0, vocals = { it * 2 >= vocalStart })
                 .copy(analyzedToSec = 60.0)
             val plan = MixPlanner.plan(a, b)
-            check(plan.transitionBars == expected && plan.transitionBars in allowed) { plan }
-            check(plan.transitionDurationSec == expected * 2.0 && plan.transitionStartSec >= 120.0) { plan }
+            check(plan.transitionBars == expected && plan.transitionStartSec >= 120.0) { plan }
+            check(plan.transitionDurationSec == if (expected == 0) 0.5 else expected * 2.0) { plan }
             check(plan.bSourceStartSec + plan.transitionDurationSec <= 60.0) { plan }
             if (vocalStart > 0) check(plan.bSourceStartSec + plan.transitionDurationSec <= vocalStart - 0.15)
         }
@@ -133,7 +138,126 @@ class MixPlannerTest {
             MixFeatures.RmsWindow(120.0, 159.0, 0.2), MixFeatures.RmsWindow(174.0, 180.0, 0.2)
         ))
         val plan = MixPlanner.plan(earlierLongerTail, track(duration = 60.0, key = cMajor, vocals = { it >= 20 }))
-        check(plan.transitionBars == 16 && plan.transitionStartSec + plan.transitionDurationSec <= 159.0) { plan }
+        check(plan.transitionBars == 19 && plan.transitionStartSec + plan.transitionDurationSec <= 159.0) { plan }
+    }
+
+    @Test
+    fun measuresTheIntroToTheEarlierOfTheFirstVocalOrDrop() {
+        val a = track(duration = 80.0, key = cMajor).copy(structure = StructureAnalysis.Result(outroStartSec = 40.0))
+        val b = track(duration = 60.0, key = cMajor, vocals = { it >= 8 })
+        val dropFirst = MixPlanner.plan(a, b.copy(structure = StructureAnalysis.Result(firstDropSec = 10.0)))
+        check(dropFirst.transitionBars == 5 && dropFirst.transitionDurationSec == 10.0) { dropFirst }
+        check(dropFirst.bSourceStartSec + dropFirst.transitionDurationSec <= 10.0 && "首个 drop" in dropFirst.reason)
+
+        val vocalFirst = MixPlanner.plan(a, b.copy(structure = StructureAnalysis.Result(introEndSec = 20.0, firstDropSec = 18.0)))
+        check(vocalFirst.transitionBars == 7 && vocalFirst.transitionDurationSec == 14.0) { vocalFirst }
+        check(vocalFirst.bSourceStartSec + vocalFirst.transitionDurationSec <= 15.85 && "首段人声" in vocalFirst.reason)
+    }
+
+    @Test
+    fun measuresTheAudibleOutroAtTheActualPlaybackSpeed() {
+        val a = track(duration = 80.0, key = cMajor).copy(
+            analyzedFromSec = 40.0,
+            rmsWindows = listOf(MixFeatures.RmsWindow(40.0, 70.0, 0.2), MixFeatures.RmsWindow(70.0, 80.0, 0.0)),
+            structure = StructureAnalysis.Result(outroStartSec = 60.2)
+        )
+        val b = track(bpm = 128.0, key = cMajor).copy(structure = StructureAnalysis.Result(introEndSec = 20.0))
+        val stretched = MixPlanner.plan(a, b)
+        check(stretched.transitionBars == 4 && stretched.transitionDurationSec == 7.5) { stretched }
+        check(stretched.transitionStartSec >= 60.2 && stretched.transitionStartSec + 7.5 * stretched.tempoRatio <= 70.0) { stretched }
+        check("静音尾部" in stretched.reason)
+
+        val original = MixPlanner.plan(a, b, matchTempo = false)
+        check(original.tempoRatio == 1.0 && original.transitionBars == 5 && original.transitionDurationSec == 9.375) { original }
+        check(original.transitionStartSec >= 60.2 && original.transitionStartSec + 9.375 <= 70.0) { original }
+    }
+
+    @Test
+    fun usesBothStructureCuesWhenTheyFitTheMeasuredLength() {
+        val a = track(key = cMajor).copy(structure = StructureAnalysis.Result(
+            outroStartSec = 12.0, mixOutCandidates = listOf(8.0, 24.0, 54.0)
+        ))
+        val b = track(key = MixFeatures.Key(2, true)).copy(
+            firstAudibleSec = 2.0,
+            structure = StructureAnalysis.Result(firstDropSec = 22.0, mixInCandidates = listOf(0.0, 4.0, 10.0))
+        )
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars == 8 && plan.transitionDurationSec == 16.0) { plan }
+        check(plan.transitionStartSec == 24.0 && plan.bSourceStartSec == 4.0 && plan.alignOffsetSec == 0.0) { plan }
+        check("结构换出点" in plan.reason && "结构混入点" in plan.reason && "重拍对齐" in plan.reason) { plan }
+    }
+
+    @Test
+    fun keepsTheAlignedFadeInsideTheMeasuredBounds() {
+        val a = track(key = cMajor).copy(structure = StructureAnalysis.Result(
+            outroStartSec = 52.1, mixOutCandidates = listOf(52.0, 54.0)
+        ))
+        val b = track(bpm = 128.0, key = cMajor).copy(
+            downbeats = FloatArray(34) { 0.375f + it * 1.875f }, firstAudibleSec = 0.25,
+            structure = StructureAnalysis.Result(firstDropSec = 10.2, mixInCandidates = listOf(0.25))
+        )
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars == 5 && plan.transitionDurationSec == 9.375) { plan }
+        check(plan.transitionStartSec >= 52.1 && plan.transitionStartSec + plan.transitionDurationSec * plan.tempoRatio <= 64.0) { plan }
+        check(plan.bSourceStartSec == 0.25 && plan.bSourceStartSec + plan.transitionDurationSec <= 10.2) { plan }
+        check(abs(plan.transitionStartSec - plan.alignOffsetSec - 54.0) < 1e-9 && plan.alignOffsetSec < 0.0) { plan }
+    }
+
+    @Test
+    fun distinguishesUnmeasuredStructureFromAnEmptyIntroOrOutro() {
+        val a = track().copy(beats = floatArrayOf(), downbeats = floatArrayOf(), bars = emptyList())
+        val b = a.copy(durationSec = 12.5, analyzedToSec = 12.5, structure = StructureAnalysis.Result())
+        val unknown = MixPlanner.plan(a, b)
+        check(unknown.transitionBars == 6 && unknown.transitionDurationSec == 12.0) { unknown }
+
+        val noIntro = MixPlanner.plan(a, b.copy(structure = StructureAnalysis.Result(firstDropSec = 0.0)))
+        check(noIntro.transitionBars == 0 && noIntro.transitionDurationSec == 0.5) { noIntro }
+
+        val noOutro = MixPlanner.plan(a.copy(structure = StructureAnalysis.Result(outroStartSec = 64.0)),
+            b.copy(structure = StructureAnalysis.Result(introEndSec = 0.3)))
+        check(noOutro.transitionBars == 0 && noOutro.bSourceStartSec + noOutro.transitionDurationSec <= 0.3) { noOutro }
+
+        val silent = MixPlanner.plan(a, b.copy(rmsWindows = listOf(MixFeatures.RmsWindow(0.0, 12.5, 0.0))))
+        check(silent.transitionBars == 0 && silent.bRmsDb == Double.NEGATIVE_INFINITY) { silent }
+    }
+
+    @Test
+    fun preservesAFullBarOfIntro() {
+        val b = track().copy(structure = StructureAnalysis.Result(firstDropSec = 2.4))
+        val plan = MixPlanner.plan(track(), b)
+        check(plan.transitionBars == 1 && plan.transitionDurationSec == 2.0) { plan }
+        check(plan.bSourceStartSec + plan.transitionDurationSec <= 2.4) { plan }
+    }
+
+    @Test
+    fun usesTheLocalIntroMeterWhenItDiffersFromTheRestOfTheTrack() {
+        val b = track().copy(
+            downbeats = floatArrayOf(0f, 1.5f, 3f, 4.5f) + FloatArray(29) { 6f + it * 2f },
+            structure = StructureAnalysis.Result(firstDropSec = 6.1)
+        )
+        val plan = MixPlanner.plan(track(), b)
+        check(plan.transitionBars == 4 && plan.transitionDurationSec == 6.0) { plan }
+    }
+
+    @Test
+    fun countsAllBarsWhenTheDropFallsExactlyOnAFloatDownbeat() {
+        val track = track(bpm = 117.0)
+        val drop = track.downbeats[3].toDouble()
+        val plan = MixPlanner.plan(track, track.copy(structure = StructureAnalysis.Result(firstDropSec = drop)))
+        check(plan.transitionBars == 3 && plan.bSourceStartSec + plan.transitionDurationSec == drop) { plan }
+    }
+
+    @Test
+    fun measuresSparseDrumIntrosAndOutrosAcrossBriefRhythmicGaps() {
+        val track = track().copy(rmsWindows = List(128) {
+            MixFeatures.RmsWindow(it * 0.5, it * 0.5 + 0.08, 0.2)
+        })
+        val a = track.copy(structure = StructureAnalysis.Result(outroStartSec = 50.0))
+        val b = track.copy(structure = StructureAnalysis.Result(firstDropSec = 8.4))
+        val plan = MixPlanner.plan(a, b)
+        check(plan.transitionBars == 4 && plan.transitionDurationSec == 8.0) { plan }
+        check(plan.transitionStartSec >= 50.0 && plan.bSourceStartSec + plan.transitionDurationSec <= 8.4) { plan }
+        check(plan.aRmsDb > -45.0 && plan.bRmsDb > -45.0) { plan }
     }
 
     @Test
@@ -189,13 +313,13 @@ class MixPlannerTest {
     }
 
     @Test
-    fun keepsTwoBarsWhenIntroIsShorterThanTheFade() {
+    fun usesAPartialBarWhenItFitsBeforeVocals() {
         val a = track()
         val b = track().copy(bars = listOf(MixFeatures.Bar(0.75, 4.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 2 && plan.bSourceStartSec == 0.0)
-        check(plan.transitionDurationSec >= 4.0 && "放宽人声限制" in plan.reason)
+        check(plan.transitionBars == 0 && plan.bSourceStartSec == 0.0) { plan }
+        check(abs(plan.transitionDurationSec - 0.60) < 1e-9 && "保留人声前余量" in plan.reason) { plan }
     }
 
     @Test
@@ -209,13 +333,13 @@ class MixPlannerTest {
     }
 
     @Test
-    fun crossesEndOfSilentIntroWhenTheVocalDeadlineCannotFitTwoBars() {
+    fun skipsSilentLeadAndFitsTheRemainingIntroBeforeVocals() {
         val a = track(duration = 20.0).withAudio(0.0, 20.0)
         val b = track(duration = 20.0, vocals = { it >= 4 }).withAudio(6.0, 20.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars >= 2 && plan.transitionDurationSec >= 4.0) { plan }
-        check(plan.bSourceStartSec in 5.65..6.0 && plan.bRmsDb > -45.0) { plan }
-        check(plan.vocalStartBSec == 8.0 && "B 前奏为静音，过渡覆盖静音段" in plan.reason) { plan }
+        check(plan.transitionBars == 0 && abs(plan.bSourceStartSec + plan.transitionDurationSec - 7.85) < 1e-9) { plan }
+        check(abs(plan.bSourceStartSec - 6.0) <= 0.05 && plan.bRmsDb > -45.0) { plan }
+        check(plan.vocalStartBSec == 8.0 && "避开 B 的静音开头" in plan.reason) { plan }
     }
 
     @Test
@@ -229,12 +353,12 @@ class MixPlannerTest {
     }
 
     @Test
-    fun keepsTwoBarsWhenVocalMarginWouldReduceFadeToZero() {
+    fun usesAShortHandoffWhenTheVocalMarginLeavesNoRoom() {
         val a = track()
         val b = track().copy(bars = listOf(MixFeatures.Bar(0.1, 64.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 2 && plan.transitionDurationSec >= 4.0) { plan }
+        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.5) { plan }
         check(plan.vocalStartBSec == 0.1 && "放宽人声限制" in plan.reason) { plan }
     }
 
@@ -242,7 +366,7 @@ class MixPlannerTest {
     fun capsSlowTracksBySeconds() {
         val a = track(duration = 144.0, bpm = 80.0, key = cMajor)
         val plan = MixPlanner.plan(a, a)
-        check(plan.transitionBars == 16 && plan.transitionDurationSec == 48.0) { plan }
+        check(plan.transitionBars == 21 && plan.transitionDurationSec == 63.0) { plan }
     }
 
     @Test
@@ -267,7 +391,7 @@ class MixPlannerTest {
         val a = track(duration = 1.3, bpm = 140.0).copy(downbeats = floatArrayOf(0.9f))
         val b = track(duration = 0.8).copy(downbeats = floatArrayOf(-1f, 0.7f, 0.8f, 9f, Float.NaN))
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 2 && plan.transitionDurationSec > 0.0) { plan }
+        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.8) { plan }
         check(plan.transitionStartSec + plan.transitionDurationSec * plan.tempoRatio <= a.durationSec + 1e-9)
         check(plan.bSourceStartSec >= 0.0 && plan.bSourceStartSec < b.durationSec)
         check(plan.bSourceStartSec + plan.transitionDurationSec <= b.durationSec + 1e-9)
@@ -285,7 +409,7 @@ class MixPlannerTest {
     fun skipsSilentLeadInToFirstAudibleFrame() {
         val b = track(duration = 30.0).copy(downbeats = floatArrayOf(4.5f), firstAudibleSec = 0.75)
         val plan = MixPlanner.plan(track(), b)
-        check(plan.transitionBars == 8 && plan.bSourceStartSec == 0.75) { plan }
+        check(plan.transitionBars == 14 && plan.bSourceStartSec == 0.75) { plan }
         check("有效前奏" in plan.reason)
         check(plan.bSourceStartSec + plan.transitionDurationSec <= b.durationSec)
     }

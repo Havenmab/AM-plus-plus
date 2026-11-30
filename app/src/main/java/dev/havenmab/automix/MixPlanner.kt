@@ -31,7 +31,8 @@ data class MixPlan(
     val vocalStartBSec: Double? = null,
     val transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE,
     val bGainDb: Double = 0.0,
-    val preMixLufs: Double = Double.NEGATIVE_INFINITY
+    val preMixLufs: Double = Double.NEGATIVE_INFINITY,
+    val harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL
 ) {
     // B 在过渡起点进入。这个位置与 A 共用时间轴。
     val bStartSec: Double get() = transitionStartSec
@@ -49,7 +50,8 @@ object MixPlanner {
     private const val AUDIBLE_RMS = 0.0056234132519 // -45 dBFS
     private const val MATCH_TOLERANCE_LU = 0.5
     private const val SILENT_LEAD_SEC = 0.25
-    private val lengths = listOf(32, 16, 8, 4, 2)
+    private const val TIME_EPSILON = 1e-9
+    private const val BAR_ROUNDING_TOLERANCE_SEC = 0.5 / Mixer.SR
 
     data class Track(
         val bpm: Double,
@@ -62,13 +64,24 @@ object MixPlanner {
         val rmsWindows: List<MixFeatures.RmsWindow> = emptyList(),
         val loudness: MixFeatures.LoudnessAnalysis? = null,
         val analyzedFromSec: Double = 0.0,
-        val analyzedToSec: Double = durationSec
+        val analyzedToSec: Double = durationSec,
+        val structure: StructureAnalysis.Result? = null
     )
 
-    private data class Span(val start: Double, val end: Double)
+    private data class Span(val start: Double, val end: Double) {
+        val seconds: Double get() = end - start
+
+        fun intersect(from: Double, to: Double): Span? {
+            val first = maxOf(start, from)
+            val last = minOf(end, to)
+            return if (first < last) Span(first, last) else null
+        }
+    }
+
     private data class Alignment(val offset: Double, val starts: List<Double>, val description: String?)
     private data class Candidate(val start: Double, val seconds: Double, val bars: Int, val offset: Double)
     private data class Selection(val a: Candidate, val bStart: Double, val alignment: String? = null)
+    private data class Position(val start: Double, val alignment: Alignment?, val cueDistance: Double)
 
     private class BeatGrid(track: Track) {
         val beats = MixFeatures.timingPoints(track.beats, track.durationSec)
@@ -98,93 +111,126 @@ object MixPlanner {
         }
         val ratio = if (mode == TransitionMode.STRETCH) rawRatio else 1.0
         val target = if (ratio == 1.0) StretchTarget.NONE else StretchTarget.A_ONLY
-        val distance = if (a.key != null && b.key != null) keyDistance(a.key, b.key) else null
-        val maxBars = when {
+        val harmony = HarmonicPolicy.between(a.key, b.key)
+        val tempoBars = when {
             largeGap -> 2
             mode == TransitionMode.BRIDGE -> 4
             tempoDifference > 0.15 + 1e-9 -> 4
             tempoDifference > 0.10 + 1e-9 -> 8
-            distance != null && distance <= 1 && tempoDifference < 0.05 -> 32
+            tempoDifference < 0.05 -> 32
             else -> 16
         }
-        val firstSource = b.firstAudibleSec.takeIf { it >= b.analyzedFromSec && it < b.analyzedToSec } ?: b.analyzedFromSec
+
         val lastAVocalEnd = vocalSpans(a).lastOrNull()?.end
         val vocalStartB = vocalSpans(b).firstOrNull()?.start
-        val bBar = barSeconds(bGrid.downbeats, bBeat)
-        val aRms = RmsProfile(a)
-        val bRms = RmsProfile(b)
-        val lastSoundA = aRms.audible.lastOrNull()?.end ?: a.analyzedToSec
+        val aRms = RmsProfile(a, aBeat)
+        val bRms = RmsProfile(b, bBeat)
+        val firstSource = b.firstAudibleSec.takeIf { it >= b.analyzedFromSec && it < b.analyzedToSec } ?: b.analyzedFromSec
+        val aSpans = aRms.audible
+        val bSpans = bRms.audible.mapNotNull { it.intersect(firstSource, b.analyzedToSec) }
+        val firstSoundB = bSpans.firstOrNull()?.start ?: firstSource
+        val lastSoundA = aSpans.lastOrNull()?.end ?: a.analyzedToSec
+        val outroStart = a.structure?.outroStartSec?.takeIf { it in 0.0..a.durationSec }
+        val introEnd = b.structure?.introEndSec?.takeIf { it in 0.0..b.durationSec }
+        val dropStart = b.structure?.firstDropSec?.takeIf { it in 0.0..b.durationSec }
+        val vocalDeadline = vocalStartB?.minus(VOCAL_MARGIN_SEC) ?: Double.POSITIVE_INFINITY
+        val deadline = minOf(b.analyzedToSec, introEnd ?: b.analyzedToSec, dropStart ?: b.analyzedToSec, vocalDeadline)
+        val startsWithVocal = vocalStartB != null && vocalStartB <= firstSoundB
+
+        val outroSpans = if (outroStart == null) aSpans else {
+            aSpans.mapNotNull { it.intersect(outroStart, a.analyzedToSec) }
+        }
+        val introSpans = bSpans.mapNotNull { it.intersect(firstSoundB, deadline) }
+        val bBar = barSeconds(bGrid.downbeats, bBeat, firstSoundB, deadline)
         val aTailLength = minOf(4 * barSeconds(aGrid.downbeats, aBeat), 8.0)
-        val silentIntro = (bRms.audible.firstOrNull()?.start ?: b.durationSec) >= SILENT_LEAD_SEC
-        val bStarts = bRms.audible.asSequence()
-            .filter { it.end > firstSource && it.start < firstSource + MAX_OVERLAP_SEC }
-            .map { maxOf(firstSource, it.start) }
-            .toList().ifEmpty { listOf(firstSource) }
-        val playable = minOf(
-            (a.analyzedToSec - a.analyzedFromSec) / ratio, b.analyzedToSec - b.analyzedFromSec, MAX_OVERLAP_SEC
+        val mixOutCues = a.structure?.mixOutCandidates.orEmpty().filter { it in a.analyzedFromSec..a.analyzedToSec }.sorted()
+        val mixInCues = b.structure?.mixInCandidates.orEmpty().filter { it >= firstSoundB && it < b.analyzedToSec }
+
+        // B 保持原速。把 A 的源音频时长换算到与 B 相同的输出时间线再取整。
+        fun overlapBudget(aSpans: List<Span>, bSpans: List<Span>): Double = minOf(
+            (aSpans.maxOfOrNull { it.seconds } ?: 0.0) / ratio,
+            bSpans.maxOfOrNull { it.seconds } ?: 0.0,
+            MAX_OVERLAP_SEC
         )
-        val noIntro = vocalStartB != null && vocalStartB <= firstSource
-        val deadline = vocalStartB?.minus(VOCAL_MARGIN_SEC) ?: Double.POSITIVE_INFINITY
-        val shortIntro = deadline - bStarts.first() < 4 * bBar
 
-        fun select(bStart: Double, bars: Int, seconds: Double): Selection? {
+        fun beforeLastVocal(start: Double): Boolean = lastAVocalEnd != null && start + VOCAL_TOLERANCE_SEC < lastAVocalEnd
+
+        fun placeA(bStart: Double, bars: Int, seconds: Double, spans: List<Span>): Selection? {
             if (!bRms.isAudible(bStart, seconds)) return null
-            val fallbackAlignment = alignment(aGrid, bGrid, bStart, seconds, ratio, mode == TransitionMode.STRETCH)
             val bridge = if (mode == TransitionMode.BRIDGE) bridgeAlignment(aGrid, bGrid, bStart, seconds) else null
-            val alignment = bridge ?: fallbackAlignment
+            val alignment = bridge ?: alignment(aGrid, bGrid, bStart, seconds, ratio, mode == TransitionMode.STRETCH)
             val sourceSeconds = seconds * ratio
-            var unalignedBridge: Selection? = null
-            for (span in aRms.audible.asReversed()) {
-                val latestStart = span.end - sourceSeconds
-                if (latestStart + 1e-9 < span.start) continue
-                val earliestStart = maxOf(span.start, latestStart - aTailLength)
-                fun hasOverlap(start: Double): Boolean =
-                    aRms.isAudible(start, sourceSeconds) && aRms.overlaps(bRms, start, bStart, seconds, ratio)
-                val aligned = alignment.starts.filter { it in earliestStart..latestStart && hasOverlap(it) }
-                val start = aligned.firstOrNull {
-                    lastAVocalEnd == null || it + VOCAL_TOLERANCE_SEC >= lastAVocalEnd
-                } ?: aligned.lastOrNull()
-                val unaligned = latestStart.coerceAtLeast(span.start)
-                val selection = when {
-                    start != null -> Selection(Candidate(start, seconds, bars, alignment.offset), bStart, alignment.description)
-                    hasOverlap(unaligned) -> Selection(Candidate(unaligned, seconds, bars, 0.0), bStart)
-                    else -> continue
+            val positions = buildList {
+                for (span in spans.asReversed()) {
+                    if (sourceSeconds > span.seconds + TIME_EPSILON) continue
+                    val latest = (span.end - sourceSeconds).coerceAtLeast(span.start)
+                    val cues = mixOutCues.filter { it in span.start..latest }
+                    val earliest = minOf(maxOf(span.start, latest - aTailLength), cues.firstOrNull() ?: latest)
+                    val aligned = alignment.starts.filter { it in earliest..latest }
+                    fun position(start: Double, beatAlignment: Alignment?): Position =
+                        Position(start, beatAlignment, cues.minOfOrNull { abs(it - start) } ?: Double.POSITIVE_INFINITY)
+
+                    aligned.filterNot(::beforeLastVocal).forEach { add(position(it, alignment)) }
+                    aligned.asReversed().filter(::beforeLastVocal).forEach { add(position(it, alignment)) }
+                    cues.forEach { add(position(it, null)) }
+                    add(position(latest, null))
                 }
-                if (mode != TransitionMode.BRIDGE || selection.alignment != null) return selection
-                if (unalignedBridge == null) unalignedBridge = selection
             }
-            return unalignedBridge
+            val chosen = positions.sortedWith(compareBy<Position> { beforeLastVocal(it.start) }
+                .thenByDescending { it.alignment != null }
+                .thenBy { it.cueDistance })
+                .firstOrNull {
+                    aRms.isAudible(it.start, sourceSeconds) && aRms.overlaps(bRms, it.start, bStart, seconds, ratio)
+                } ?: return null
+            return Selection(
+                Candidate(chosen.start, seconds, bars, chosen.alignment?.offset ?: 0.0), bStart,
+                chosen.alignment?.description
+            )
         }
 
-        val preferred = lengths.asSequence().filter { it <= maxBars && it * bBar <= playable + 1e-9 }
-            .firstNotNullOfOrNull { bars ->
-                val seconds = bars * bBar
-                val latestEnd = minOf(deadline, b.analyzedToSec)
-                bStarts.firstNotNullOfOrNull { bStart ->
-                    if (bStart + seconds <= latestEnd + 1e-9) select(bStart, bars, seconds) else null
+        fun place(aSpans: List<Span>, bSpans: List<Span>, seconds: Double, bars: Int): Selection? {
+            if (seconds <= 0.0) return null
+            var best: Selection? = null
+            var bestRank = Int.MAX_VALUE
+            val bStarts = (mixInCues + bSpans.map { it.start }).distinct()
+            for (bStart in bStarts) {
+                if (bSpans.none { bStart >= it.start && seconds <= it.end - bStart }) continue
+                val selection = placeA(bStart, bars, seconds, aSpans) ?: continue
+                val rank = (if (beforeLastVocal(selection.a.start)) 2 else 0) +
+                    (if (mode != TransitionMode.CROSSFADE && selection.alignment == null) 1 else 0)
+                if (rank == 0) return selection
+                if (rank < bestRank) {
+                    best = selection
+                    bestRank = rank
                 }
             }
-        val selection = if (preferred != null) {
-            preferred
-        } else {
-            // 两小节也放不下时，保留两小节计划，实际淡化最多使用可播放时长。
-            val seconds = minOf(2 * bBar, playable)
-            val fallbackStarts = bStarts.map { start ->
-                (if (silentIntro) start - SILENT_LEAD_SEC else start)
-                    .coerceIn(b.analyzedFromSec, (b.analyzedToSec - seconds).coerceAtLeast(b.analyzedFromSec))
-            }.distinct()
-            fallbackStarts.firstNotNullOfOrNull { select(it, 2, seconds) } ?: run {
-                // 有声尾段不足时，让最后一段声音尽量落在两边都已打开的淡化中段。
-                val bStart = fallbackStarts.maxByOrNull { bRms.rms(it + seconds * 0.25, it + seconds * 0.75) }!!
-                val sourceSeconds = seconds * ratio
-                val latestStart = (a.analyzedToSec - sourceSeconds).coerceAtLeast(a.analyzedFromSec)
-                val lastSpan = aRms.audible.lastOrNull()
-                val center = lastSpan?.let { (it.start + it.end) / 2.0 } ?: a.analyzedToSec
-                val start = minOf(lastSoundA - sourceSeconds * 0.5, center - sourceSeconds * 0.5)
-                    .coerceIn(a.analyzedFromSec, latestStart)
-                Selection(Candidate(start, seconds, 2, 0.0), bStart)
-            }
+            return best
         }
+
+        fun shortPlacement(aSpans: List<Span>, bSpans: List<Span>): Selection? =
+            place(aSpans, bSpans, minOf(bBeat, overlapBudget(aSpans, bSpans)), 0)
+
+        val measured = overlapBudget(outroSpans, introSpans)
+        // 浮点拍点乘以小节数可能产生亚采样误差，实际时长仍限制在有效段内。
+        val wholeBars = minOf(((measured + BAR_ROUNDING_TOLERANCE_SEC) / bBar).toInt(), tempoBars, harmony.maxBars)
+        val selection = (wholeBars downTo 1).firstNotNullOfOrNull {
+            place(outroSpans, introSpans, minOf(it * bBar, measured), it)
+        }
+            ?: place(outroSpans, introSpans, minOf(measured, bBar), 0)
+            ?: shortPlacement(outroSpans, introSpans)
+            // 结构段放不下时，只用短交接，并尽可能保住 B 的人声和 drop 边界。
+            ?: shortPlacement(aSpans, introSpans)
+            ?: shortPlacement(outroSpans, bSpans)
+            ?: shortPlacement(aSpans, bSpans)
+            ?: run {
+                // 两边没有同时响声时，仍将试听点留在已有的结构或有声区内。
+                val aSpan = outroSpans.lastOrNull() ?: aSpans.lastOrNull() ?: Span(a.analyzedFromSec, a.analyzedToSec)
+                val bSpan = introSpans.firstOrNull() ?: bSpans.firstOrNull() ?: Span(b.analyzedFromSec, b.analyzedToSec)
+                val seconds = minOf(bBeat, aSpan.seconds / ratio, bSpan.seconds)
+                val start = aSpan.start + (aSpan.seconds - seconds * ratio).coerceAtLeast(0.0) / 2.0
+                Selection(Candidate(start, seconds, 0, 0.0), bSpan.start)
+            }
+
         val chosen = selection.a
         val bSourceStart = selection.bStart
         val aEnd = chosen.start + chosen.seconds * ratio
@@ -205,7 +251,9 @@ object MixPlanner {
             val loud = maxOf(aWindowRms, bWindowRms)
             loud >= 0.015 && loud >= minOf(aWindowRms, bWindowRms) * 1.8
         }
-        val handoff = if (largeGap) null else {
+        val needsAnchor = mode == TransitionMode.BRIDGE || harmony.requiresBassHandoff ||
+            harmony.overlap == HarmonicOverlap.FILTERED || (harmony.distance == null && !largeGap)
+        val handoff = if (needsAnchor && chosen.seconds > 0.0) {
             // 优先用 B 的小节线。缺少小节线时，依次尝试节拍与过渡中点。
             val elapsed = nearestOffset(bGrid.bars, bSourceStart, chosen.seconds)
                 ?: nearestOffset(aGrid.bars, chosen.start, chosen.seconds * ratio)?.div(ratio)
@@ -213,9 +261,9 @@ object MixPlanner {
                 ?: nearestOffset(aGrid.beats, chosen.start, chosen.seconds * ratio)?.div(ratio)
                 ?: chosen.seconds / 2.0
             elapsed / chosen.seconds
-        }
+        } else null
         // 关闭分频时沿用按电平与人声选择的全频交叉曲线。
-        val curve = if (energyDiffers || noIntro) MixCurve.LINEAR else MixCurve.EQUAL_POWER
+        val curve = if (energyDiffers || startsWithVocal) MixCurve.LINEAR else MixCurve.EQUAL_POWER
         val reason = buildList {
             val gap = String.format(Locale.ROOT, "%.1f%%", tempoDifference * 100)
             when (mode) {
@@ -227,33 +275,40 @@ object MixPlanner {
             }
             if (mode != TransitionMode.CROSSFADE && inHysteresis) add("处于滞回区，沿用同步模式")
             if (lastAVocalEnd != null) {
-                add(if (chosen.start + VOCAL_TOLERANCE_SEC < lastAVocalEnd) "A 尾段空间不足，已前移过渡起点" else "A 在末段人声后过渡")
+                add(if (beforeLastVocal(chosen.start)) "A 尾段空间不足，已前移过渡起点" else "A 在末段人声后过渡")
             }
             if (lastSoundA < a.durationSec - VOCAL_TOLERANCE_SEC) add("避开 A 的静音尾部")
+            if (outroStart != null && chosen.start + TIME_EPSILON < outroStart) add("A 的 outro 过短，使用短过渡")
+            if (chosen.start in mixOutCues) add("A 从结构换出点开始过渡")
             when {
-                noIntro -> add("B 开头即有人声，使用短过渡")
-                bEnd > deadline + 1e-9 -> add("B 的 intro 过短，放宽人声限制以保留短过渡")
-                shortIntro -> add("B 的 intro 过短，缩短过渡以保留人声前余量")
-                vocalStartB != null && bEnd <= vocalStartB - VOCAL_MARGIN_SEC + 1e-9 ->
-                    add("B 的淡化上限设在首段人声前 0.15 秒")
+                startsWithVocal -> add("B 开头即有人声，使用短过渡")
+                bEnd > vocalDeadline + TIME_EPSILON -> add("B 的 intro 过短，放宽人声限制以保留短过渡")
+                bEnd > deadline + TIME_EPSILON -> add("B 的 intro 过短，使用短过渡")
+                dropStart != null && dropStart <= deadline -> add("B 的淡化上限设在首个 drop")
+                vocalStartB != null && vocalDeadline <= deadline -> {
+                    if (deadline - firstSoundB < 4 * bBar) add("B 的 intro 过短，缩短过渡以保留人声前余量")
+                    else add("B 的淡化上限设在首段人声前 0.15 秒")
+                }
             }
-            if (silentIntro && (bSourceStart < bStarts.first() || bRms.audible.isEmpty())) {
-                add("B 前奏为静音，过渡覆盖静音段")
-            }
+            if (firstSoundB >= b.analyzedFromSec + SILENT_LEAD_SEC && bSourceStart >= firstSoundB) add("避开 B 的静音开头")
             if (!aRms.overlaps(bRms, chosen.start, bSourceStart, chosen.seconds, ratio)) {
                 add("可用音频缺少同时达到 -45 dBFS 的片段")
             }
-            if (chosen.seconds < 2 * bBar) add("可用音频不足，已缩短过渡")
-            if (!noIntro) {
-                if (bSourceStart <= 0.0) add("B 从前奏第一帧进入")
-                else if (bRms.audible.any { bSourceStart >= it.start && bSourceStart < it.end }) add("B 从有效前奏进入")
+            if (chosen.bars == 0) add("可用音频不足一小节，使用短过渡")
+            if (deadline > firstSoundB) {
+                when {
+                    bSourceStart in mixInCues -> add("B 从结构混入点进入")
+                    bSourceStart <= 0.0 -> add("B 从前奏第一帧进入")
+                    bSpans.any { bSourceStart >= it.start && bSourceStart < it.end } -> add("B 从有效前奏进入")
+                }
             }
             if (mode != TransitionMode.CROSSFADE) {
                 add(selection.alignment ?: "有声区内缺少可用的对齐拍点")
             }
-            if (distance != null) add("五度圈相距 ${distance} 格")
+            harmony.distance?.let { add("Camelot 距离 $it") }
             if (bGainDb != 0.0) add(String.format(Locale.ROOT, "B 响度增益 %+.1f dB", bGainDb))
             val fade = when {
+                harmony.overlap == HarmonicOverlap.FILTERED -> "滤波交叉"
                 mode == TransitionMode.BRIDGE -> "中高频短等功率交叉"
                 handoff != null -> "中高频等功率交叉"
                 curve == MixCurve.LINEAR -> "线性交叉"
@@ -261,14 +316,18 @@ object MixPlanner {
             }
             add(String.format(Locale.ROOT, "过渡 %.2f 秒，%s", chosen.seconds, fade))
             if (handoff != null) {
-                val action = if (mode == TransitionMode.BRIDGE) "瞬时换手" else "线性交接"
-                add(String.format(Locale.ROOT, "低频在 %.1f%% 处%s", handoff * 100, action))
+                val action = when {
+                    harmony.overlap == HarmonicOverlap.FILTERED -> "滤波在 %.1f%% 处交接"
+                    mode == TransitionMode.BRIDGE -> "低频在 %.1f%% 处瞬时换手"
+                    else -> "低频在 %.1f%% 处线性交接"
+                }
+                add(String.format(Locale.ROOT, action, handoff * 100))
             }
         }.joinToString(" · ")
         return MixPlan(
             chosen.start, bSourceStart, chosen.bars, chosen.seconds, ratio, handoff, curve, reason,
             target, chosen.offset, 20 * log10(aWindowRms), 20 * log10(bWindowRms), vocalStartB, mode,
-            bGainDb, preMixLufs
+            bGainDb, preMixLufs, harmony.overlap
         )
     }
 
@@ -311,8 +370,14 @@ object MixPlanner {
             .filter { it > 1e-9 && it < seconds - 1e-9 }
             .minByOrNull { abs(it - seconds / 2.0) }
 
-    private fun barSeconds(downbeats: List<Double>, beat: Double): Double =
-        median(downbeats.zipWithNext { from, to -> to - from }.filter { it / beat in 2.0..6.0 }) ?: 4 * beat
+    private fun barSeconds(
+        downbeats: List<Double>, beat: Double, from: Double = 0.0, to: Double = Double.POSITIVE_INFINITY
+    ): Double {
+        fun intervals(start: Double, end: Double) = downbeats.zipWithNext { first, second ->
+            (second - first).takeIf { first < end && second > start && it / beat in 2.0..6.0 }
+        }.filterNotNull()
+        return median(intervals(from, to)) ?: median(intervals(0.0, Double.POSITIVE_INFINITY)) ?: 4 * beat
+    }
 
     private fun beatSeconds(bpm: Double, beats: List<Double>): Double {
         val seconds = 60.0 / bpm
@@ -342,7 +407,7 @@ object MixPlanner {
         return spans
     }
 
-    private class RmsProfile(track: Track) {
+    private class RmsProfile(track: Track, beat: Double) {
         private val windows = track.rmsWindows.ifEmpty {
             track.bars.map { MixFeatures.RmsWindow(it.startSec, it.endSec, it.rms) }
         }.sortedBy { it.startSec }
@@ -364,8 +429,8 @@ object MixPlanner {
         val audible = buildList<Span> {
             for (span in active) {
                 val previous = lastOrNull()
-                // 合并短暂间隙，避免把鼓点之间的空隙当成片尾静音。
-                if (previous != null && span.start <= previous.end + SILENT_LEAD_SEC) {
+                // 节拍内的间隙保留在有效段内。同时响声检查仍使用未合并的区间。
+                if (previous != null && span.start <= previous.end + maxOf(SILENT_LEAD_SEC, beat)) {
                     this[lastIndex] = Span(previous.start, span.end)
                 } else {
                     add(span)
@@ -412,13 +477,5 @@ object MixPlanner {
             }
             return false
         }
-    }
-
-    private fun keyDistance(a: MixFeatures.Key, b: MixFeatures.Key): Int {
-        // 小调按关系大调映射到同一条五度圈。
-        val rootA = a.root + if (a.isMajor) 0 else 3
-        val rootB = b.root + if (b.isMajor) 0 else 3
-        val difference = abs((rootA * 7) % 12 - (rootB * 7) % 12)
-        return minOf(difference, 12 - difference)
     }
 }

@@ -186,6 +186,91 @@ class MixerTest {
     }
 
     @Test
+    fun requiresTheBassCrossoverEvenWhenTheOptionalSettingIsOff() {
+        val a = mono(FloatArray(2 * rate) { 0.2f })
+        val b = mono(FloatArray(2 * rate) { 0.4f })
+        val mix = Mixer.render(
+            a, 0.0, b, 0.0, 0.5, 1.0, 1.0, MixCurve.LINEAR, null, 0.0,
+            splitBass = false, harmonicOverlap = HarmonicOverlap.BASS_HANDOFF
+        )
+        check(abs(mix[2 * (0.75 * rate).roundToInt()] / 32767.0 - 0.2) < 0.001)
+        check(abs(mix[2 * (1.25 * rate).roundToInt()] / 32767.0 - 0.4) < 0.001)
+    }
+
+    @Test
+    fun filteredPreviewOverlapsOnlyHighFrequenciesAndPreservesTheEndpoints() {
+        val plan = MixPlan(
+            transitionStartSec = 2.0, transitionBars = 2, transitionDurationSec = 2.0,
+            tempoRatio = 1.0, bassHandoffAt = null, curve = MixCurve.LINEAR, reason = "",
+            harmonicOverlap = HarmonicOverlap.FILTERED
+        )
+        val preview = Mixer.Preview(plan, 3.0)
+        val frequenciesA = listOf(75, 750, 6000)
+        val frequenciesB = listOf(125, 1000, 7000)
+        fun tones(seconds: Double, channel: Int, frequencies: List<Int>): AudioDecoder.Pcm {
+            val samples = FloatArray((seconds * rate).roundToInt() * 2)
+            for (frame in 0 until samples.size / 2) {
+                samples[2 * frame + channel] = (0.16 * frequencies.sumOf { sin(2 * PI * it * frame / rate) }).toFloat()
+            }
+            return AudioDecoder.Pcm(samples, rate, 2)
+        }
+        val a = tones(preview.aDecodeDurationSec, 0, frequenciesA)
+        val b = tones(preview.bDecodeDurationSec, 1, frequenciesB)
+        val mix = preview.render(a, b, bassHandoffAt = null)
+        val fadeStartSample = 2 * rate * 2
+        val fadeEndSample = 4 * rate * 2
+        check(mix.size == 5 * rate * 2)
+
+        for (sample in 0 until fadeStartSample + 2) {
+            check(mix[sample] == (a.samples[sample] * 32767f).toInt().toShort())
+        }
+        for (sample in fadeEndSample until mix.size) {
+            check(mix[sample] == (b.samples[sample - fadeStartSample] * 32767f).toInt().toShort())
+        }
+
+        fun amplitude(channel: Int, hz: Int, center: Double): Double {
+            val first = ((center - 0.02) * rate).roundToInt()
+            val end = ((center + 0.02) * rate).roundToInt()
+            var real = 0.0
+            var imaginary = 0.0
+            for (frame in first until end) {
+                val phase = 2 * PI * hz * frame / rate
+                val sample = mix[2 * frame + channel] / 32767.0
+                real += sample * cos(phase)
+                imaginary += sample * sin(phase)
+            }
+            return 2 * sqrt(real * real + imaginary * imaginary) / (end - first)
+        }
+
+        for (hz in frequenciesA.take(2)) {
+            check(amplitude(0, hz, 2.5) > 0.12)
+            check(amplitude(0, hz, 3.0) < 0.015)
+            check(amplitude(0, hz, 3.5) < 0.005)
+        }
+        for (hz in frequenciesB.take(2)) {
+            check(amplitude(1, hz, 2.5) < 0.005)
+            check(amplitude(1, hz, 3.0) < 0.015)
+            check(amplitude(1, hz, 3.5) > 0.12)
+        }
+        check(amplitude(0, frequenciesA.last(), 3.0) > 0.09)
+        check(amplitude(1, frequenciesB.last(), 3.0) > 0.09)
+    }
+
+    @Test
+    fun filteredTransferSmoothsTheHandoffAtEitherFadeEndpoint() {
+        val a = mono(FloatArray(rate) { 0.3f })
+        val b = mono(FloatArray(rate) { -0.3f })
+        for (handoff in listOf(0.0, 1.0)) {
+            val mix = Mixer.render(
+                a, 0.0, b, 0.0, 0.1, 0.4, 1.0, MixCurve.EQUAL_POWER, handoff, 0.1,
+                harmonicOverlap = HarmonicOverlap.FILTERED
+            )
+            val largestStep = (1 until mix.size / 2).maxOf { frame -> abs(mix[2 * frame] - mix[2 * frame - 2]) }
+            check(largestStep < 12) { "handoff=$handoff, sample step=$largestStep" }
+        }
+    }
+
+    @Test
     fun keepsUncorrelated1kHzPairAtConstantPowerInTheMiddle() {
         val amplitude = 0.35
         // 同频的正弦与余弦在整周期内正交，避免相干叠加抬高中点电平。

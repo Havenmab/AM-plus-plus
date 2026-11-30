@@ -197,14 +197,18 @@ class MainActivity : Activity() {
 
         val features = timing.measure(Stage.FEATURES) {
             val chunks = vocal?.chunks.orEmpty()
-            val analysis = MixFeatures.analyzeWindow(pcm.samples, pcm.channels, range, chunks)
+            val analysis = MixFeatures.analyzeWindow(pcm.samples, pcm.channels, range, chunks, collectStructure = true)
+            val bars = MixFeatures.aggregateBars(
+                analysis.frames, res.beats, res.downbeats, durationSec, range.startSec, range.endSec, chunks
+            )
+            val structure = StructureAnalysis.analyze(
+                analysis, res.beats, res.downbeats, bars, range.startSec, range.endSec, durationSec
+            )
             MixPlanner.Track(
-                res.bpm, res.beats, res.downbeats,
-                MixFeatures.aggregateBars(analysis.frames, res.beats, res.downbeats, durationSec, range.startSec, range.endSec, chunks),
-                analysis.key, durationSec,
+                res.bpm, res.beats, res.downbeats, bars, analysis.key, durationSec,
                 MixFeatures.firstAudibleSec(pcm.samples, pcm.channels, range),
                 MixFeatures.rmsWindows(pcm.samples, pcm.channels, range),
-                analysis.loudness, range.startSec, range.endSec
+                analysis.loudness, range.startSec, range.endSec, structure = structure
             )
         }
         return Track(uri, features, res.ep, vocalPcm, vocal)
@@ -231,7 +235,8 @@ class MainActivity : Activity() {
         val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked, previousMode = previousMode)
         if (plan.transitionMode != TransitionMode.CROSSFADE) previousMode = plan.transitionMode
         transition = Transition(a, b, plan, timing)
-        bassBox.isChecked = plan.bassHandoffAt != null
+        bassBox.isEnabled = plan.harmonicOverlap == HarmonicOverlap.FULL
+        bassBox.isChecked = plan.harmonicOverlap != HarmonicOverlap.FILTERED && plan.bassHandoffAt != null
         btnPlay.text = "试听过渡"
         btnPlay.isEnabled = true
         return plan
@@ -242,7 +247,15 @@ class MainActivity : Activity() {
     private fun analysisSummary(a: Track, b: Track, timing: AnalysisTiming.Result, plan: MixPlan?): String =
         trackSummary("A", a.features) + "\n" + trackSummary("B", b.features) + "\n" + timing.statusLine() +
             "\n" + beatsSummary(a, b) + "\n" + windowStatus() + (if (plan == null) "\n节拍检测失败" else
-            "\n" + vocalSummary(a, b) + "\n" + planSummary(plan) + "\n" + plan.reason)
+            "\n" + vocalSummary(a, b) + "\n" + cueSummary(a, b) + "\n" + planSummary(plan) + "\n" + plan.reason)
+
+    private fun cueSummary(a: Track, b: Track): String {
+        fun times(candidates: List<Double>): String = if (candidates.isEmpty()) "—" else
+            candidates.joinToString(" / ", limit = 4, truncated = "…") { String.format(Locale.ROOT, "%.2fs", it) }
+        val out = times(a.features.structure?.mixOutCandidates.orEmpty())
+        val into = times(b.features.structure?.mixInCandidates.orEmpty())
+        return "候选点 · A 淡出 $out · B 淡入 $into"
+    }
 
     private fun beatsSummary(a: Track, b: Track): String =
         if (a.beatsEp == b.beatsEp) "beats ep=${a.beatsEp}" else "beats ep=A:${a.beatsEp}/B:${b.beatsEp}"
@@ -252,9 +265,9 @@ class MainActivity : Activity() {
         return String.format(
             Locale.ROOT,
             "A 开始淡出 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
-                "plan: %s start=%.2fs dur=%.2fs bars=%d vocalB=%s · B 增益 %+.1f dB",
+                "plan: %s start=%.2fs dur=%.2fs bars=%d vocalB=%s · %s · B 增益 %+.1f dB",
             plan.bSourceStartSec, plan.tempoRatio, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
-            plan.transitionBars, vocalB, plan.bGainDb
+            plan.transitionBars, vocalB, plan.harmonicOverlap.name, plan.bGainDb
         )
     }
 
@@ -279,7 +292,11 @@ class MainActivity : Activity() {
         val (ta, tb, plan) = transition ?: return
         stopPlayback()
         val revision = playbackRevision
-        val handoff = if (bassBox.isChecked) plan.bassHandoffAt ?: 0.5 else null
+        val handoff = when {
+            !bassBox.isEnabled -> plan.bassHandoffAt
+            bassBox.isChecked -> plan.bassHandoffAt ?: 0.5
+            else -> null
+        }
         val bassNote = when {
             handoff == plan.bassHandoffAt -> ""
             handoff == null -> " · 已手动关闭低频交接"

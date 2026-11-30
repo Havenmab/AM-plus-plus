@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -17,6 +18,8 @@ object MixFeatures {
     private const val HPSS_FREQ_RADIUS = 8
     private const val VOCAL_FIRST_BIN = (300 * FRAME + SAMPLE_RATE - 1) / SAMPLE_RATE
     private const val VOCAL_LAST_BIN = 3400 * FRAME / SAMPLE_RATE
+    private const val MEL_BANDS = 26
+    private const val MFCC_COEFFICIENTS = 13
 
     data class Frame(
         val timeSec: Double,
@@ -41,7 +44,14 @@ object MixFeatures {
         }
     }
 
-    data class Analysis(val frames: List<Frame>, val key: Key?, val loudness: LoudnessAnalysis)
+    data class StructureFrame(val timeSec: Double, val chroma: DoubleArray, val mfcc: DoubleArray)
+
+    data class Analysis(
+        val frames: List<Frame>,
+        val key: Key?,
+        val loudness: LoudnessAnalysis,
+        val structureFrames: List<StructureFrame> = emptyList()
+    )
 
     internal data class SampleWindow(val startFrame: Int, val endFrame: Int) {
         val startSec: Double get() = startFrame.toDouble() / SAMPLE_RATE
@@ -171,6 +181,7 @@ object MixFeatures {
         channels: Int,
         range: SampleWindow,
         modelChunks: List<VocalModel.Chunk> = emptyList(),
+        collectStructure: Boolean = false,
         onHpssFrame: (() -> Unit)? = null
     ): Analysis {
         val sampleFrames = frameCount(samples, channels)
@@ -208,6 +219,8 @@ object MixFeatures {
         val previous = DoubleArray(power.size)
         val chroma = DoubleArray(12)
         val frameChroma = DoubleArray(12)
+        val structureFrames = if (collectStructure) ArrayList<StructureFrame>(end - first) else null
+        val mfcc = if (collectStructure) Mfcc() else null
         fun fillVocalScore(index: Int) {
             if (hpss == null || index !in first until end || !fallback[index - first]) return
             onHpssFrame?.invoke()
@@ -261,11 +274,20 @@ object MixFeatures {
                 if (hz < 200.0) bass += energy
             }
             if (frameIndex in first until end) {
+                val timeSec = frameCenter(frameIndex) / SAMPLE_RATE
                 val rms = sqrt(stereoEnergy / count)
-                if (rms >= 0.002) accumulateChroma(power, total, peak, frameChroma, chroma)
+                val tonal = rms >= 0.002 && extractChroma(power, total, peak, frameChroma)
+                if (tonal) {
+                    for (note in chroma.indices) chroma[note] += frameChroma[note]
+                }
+                if (structureFrames != null && mfcc != null && midEnergy / count >= 0.002 * 0.002) {
+                    val chromaSum = if (tonal) frameChroma.sum() else 0.0
+                    val pitchClasses = DoubleArray(12) { if (chromaSum > 0.0) frameChroma[it] / chromaSum else 0.0 }
+                    structureFrames.add(StructureFrame(timeSec, pitchClasses, mfcc.extract(power)))
+                }
                 frames.add(
                     Frame(
-                        frameCenter(frameIndex) / SAMPLE_RATE,
+                        timeSec,
                         rms,
                         flux,
                         0.0,
@@ -276,7 +298,7 @@ object MixFeatures {
             fillVocalScore(frameIndex - HPSS_TIME_RADIUS)
         }
         for (index in maxOf(first, contextEnd - HPSS_TIME_RADIUS + 1) until end) fillVocalScore(index)
-        return Analysis(frames, estimateKey(chroma), loudness(samples, channels, SAMPLE_RATE, range))
+        return Analysis(frames, estimateKey(chroma), loudness(samples, channels, SAMPLE_RATE, range), structureFrames.orEmpty())
     }
 
     private class Spectrum {
@@ -411,9 +433,7 @@ object MixFeatures {
     internal fun timingPoints(times: FloatArray, durationSec: Double): List<Double> =
         times.map { it.toDouble() }.filter { it >= 0.0 && it < durationSec }.distinct().sorted()
 
-    private fun accumulateChroma(
-        power: DoubleArray, total: Double, maxPower: Double, frameChroma: DoubleArray, chroma: DoubleArray
-    ) {
+    private fun extractChroma(power: DoubleArray, total: Double, maxPower: Double, frameChroma: DoubleArray): Boolean {
         frameChroma.fill(0.0)
         var peakEnergy = 0.0
         val firstBin = (55.0 * FRAME / SAMPLE_RATE).roundToInt()
@@ -432,8 +452,53 @@ object MixFeatures {
             peakEnergy += peak
         }
         // 宽带噪声和打击瞬态的能量分散，跳过缺少集中谱峰的帧。
-        if (peakEnergy > total * 0.20) {
-            for (note in chroma.indices) chroma[note] += frameChroma[note]
+        return peakEnergy > total * 0.20
+    }
+
+    private data class MelFilter(val firstBin: Int, val weights: DoubleArray)
+
+    private val melFilters by lazy {
+        val low = ln(1.0 + 40.0 / 700.0)
+        val high = ln(1.0 + 8000.0 / 700.0)
+        val bins = DoubleArray(MEL_BANDS + 2) { index ->
+            val mel = low + (high - low) * index / (MEL_BANDS + 1)
+            700.0 * (exp(mel) - 1.0) * FRAME / SAMPLE_RATE
+        }
+        Array(MEL_BANDS) { band ->
+            val left = bins[band]
+            val center = bins[band + 1]
+            val right = bins[band + 2]
+            val firstBin = ceil(left).toInt()
+            val weights = DoubleArray(right.toInt() - firstBin + 1) { offset ->
+                val bin = firstBin + offset
+                minOf((bin - left) / (center - left), (right - bin) / (right - center))
+            }
+            MelFilter(firstBin, weights)
+        }
+    }
+
+    private val melDct by lazy {
+        // 省略表示总体电平的第 0 项，保留描述频谱形状的第 1 至 13 项。
+        Array(MFCC_COEFFICIENTS) { coefficient ->
+            DoubleArray(MEL_BANDS) { band ->
+                sqrt(2.0 / MEL_BANDS) * cos(PI * (coefficient + 1) * (band + 0.5) / MEL_BANDS)
+            }
+        }
+    }
+
+    private class Mfcc {
+        private val bands = DoubleArray(MEL_BANDS)
+
+        fun extract(power: DoubleArray): DoubleArray {
+            for ((band, filter) in melFilters.withIndex()) {
+                bands[band] = filter.weights.indices.sumOf { power[filter.firstBin + it] * filter.weights[it] }
+            }
+            val floor = (bands.max() * 1e-6).coerceAtLeast(1e-20)
+            for (band in bands.indices) bands[band] = ln(bands[band].coerceAtLeast(floor))
+            return DoubleArray(MFCC_COEFFICIENTS) { coefficient ->
+                val weights = melDct[coefficient]
+                bands.indices.sumOf { bands[it] * weights[it] }
+            }
         }
     }
 

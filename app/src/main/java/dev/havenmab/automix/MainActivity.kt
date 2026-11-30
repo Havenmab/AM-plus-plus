@@ -11,9 +11,11 @@ import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.max
 
 class MainActivity : Activity() {
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
 
     private lateinit var log: TextView
     private lateinit var btnPlay: Button
+    private lateinit var wsolaBox: CheckBox
     private val io = Executors.newSingleThreadExecutor()
     private var track: AudioTrack? = null
 
@@ -40,18 +43,24 @@ class MainActivity : Activity() {
         log = TextView(this).apply {
             text = "选择 A（当前歌）与 B（下一首），再点“分析”"
             textSize = 14f
-            setPadding(0, 24, 0, 24)
+            setPadding(0, 20, 0, 20)
         }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val pickA = Button(this).apply { text = "选择 A" }
         val pickB = Button(this).apply { text = "选择 B" }
         row1.addView(pickA, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row1.addView(pickB, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+        wsolaBox = CheckBox(this).apply {
+            text = "变速不变调（WSOLA）"
+            isChecked = true
+        }
         val analyze = Button(this).apply { text = "分析（模型测速）" }
         val play = Button(this).apply { text = "试听过渡（8 拍）"; isEnabled = false }
         val stop = Button(this).apply { text = "停止" }
         btnPlay = play
-        listOf(title, log, row1, analyze, play, stop).forEach {
+
+        listOf(title, log, row1, wsolaBox, analyze, play, stop).forEach {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -83,32 +92,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun durationOf(uri: Uri): Double {
-        val mmr = MediaMetadataRetriever()
-        return try {
-            mmr.setDataSource(this, uri)
-            (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
-        } catch (t: Throwable) { 0.0 } finally { mmr.release() }
-    }
-
     private fun analyzeAll() {
         val ua = uriA ?: return
         val ub = uriB ?: return
         log.text = "分析中…（解码 + Beat This! 推理）"
         io.execute {
             try {
+                val t0 = System.currentTimeMillis()
                 val model = BeatModel(this)
                 val ta = analyzeOne(ua, model)
                 val tb = analyzeOne(ub, model)
                 a = ta; b = tb
+                val dt = (System.currentTimeMillis() - t0) / 1000.0
                 runOnUiThread {
-                    log.text = buildString {
-                        append("A: ")
-                        append(String.format("%.1f s · %.1f BPM · 首个重拍 %.2fs", ta.durationSec, ta.bpm, ta.firstBeat))
-                        append("\nB: ")
-                        append(String.format("%.1f s · %.1f BPM · 首个重拍 %.2fs", tb.durationSec, tb.bpm, tb.firstBeat))
-                        append(if (ta.bpm <= 0 || tb.bpm <= 0) "\n节拍检测失败" else "\n点“试听过渡”")
-                    }
+                    log.text = "A: " + String.format("%.1f s · %.1f BPM · 首拍 %.2fs", ta.durationSec, ta.bpm, ta.firstBeat) +
+                        "\nB: " + String.format("%.1f s · %.1f BPM · 首拍 %.2fs", tb.durationSec, tb.bpm, tb.firstBeat) +
+                        "\n分析耗时 " + String.format("%.1f s", dt) +
+                        (if (ta.bpm <= 0 || tb.bpm <= 0) "\n节拍检测失败" else "\n点“试听过渡”")
                     btnPlay.isEnabled = ta.bpm > 0 && tb.bpm > 0
                 }
             } catch (t: Throwable) {
@@ -122,7 +122,6 @@ class MainActivity : Activity() {
         val mono = AudioDecoder.mono(this, uri)
         val res = model.analyze(mono)
         val firstBeat = res.beats.firstOrNull()?.toDouble() ?: 0.0
-        System.gc()
         return Track(uri, AudioDecoder.durationSec(this, uri), res.bpm, firstBeat)
     }
 
@@ -130,19 +129,38 @@ class MainActivity : Activity() {
         val ta = a ?: return
         val tb = b ?: return
         stopPlayback()
-        log.text = "渲染过渡…"
+        val useWsola = wsolaBox.isChecked
+        log.text = if (useWsola) "渲染过渡（WSOLA）…" else "渲染过渡（重采样）…"
         io.execute {
             try {
+                val t0 = System.currentTimeMillis()
                 val beatA = 60.0 / ta.bpm
                 val transSec = beatA * 8
                 val leadIn = 2.0
                 val aTailStart = max(0.0, ta.durationSec - transSec - leadIn - 1.0)
-                val windowA = ta.durationSec - aTailStart + 0.5
-                val pcmA = AudioDecoder.decode(this, ta.uri, Mixer.SR, 2, (aTailStart * 1_000_000).toLong(), (windowA * 1_000_000).toLong())
-                val pcmB = AudioDecoder.decode(this, tb.uri, Mixer.SR, 2, 0L, ((leadIn + transSec + 2.0) * 1_000_000).toLong())
-                val ratio = (ta.bpm / tb.bpm).coerceIn(0.9, 1.1)
-                val bStart = tb.firstBeat.coerceAtLeast(0.0)
-                val mix = Mixer.render(pcmA, 0.0, pcmB, bStart, leadIn, transSec, ratio, true)
+                val pcmA = AudioDecoder.decode(this, ta.uri, Mixer.SR, 2,
+                    (aTailStart * 1_000_000).toLong(), ((ta.durationSec - aTailStart + 0.5) * 1_000_000).toLong())
+
+                // speed ratio applied to B so that its tempo becomes A's tempo
+                val speed = (ta.bpm / tb.bpm).coerceIn(0.8, 1.25)
+                val needSec = leadIn + transSec + 2.0
+                val bWindowOriginal = if (useWsola) needSec / speed else needSec
+                val pcmB = AudioDecoder.decode(this, tb.uri, Mixer.SR, 2, 0L,
+                    (bWindowOriginal * 1_000_000).toLong())
+
+                val bStartOrig = tb.firstBeat.coerceAtLeast(0.0)
+                val mix: ShortArray
+                val note: String
+                if (useWsola) {
+                    val stretched = Wsola.stretch(pcmB, speed)
+                    mix = Mixer.render(pcmA, 0.0, stretched, bStartOrig * speed, leadIn, transSec, 1.0, true)
+                    note = "WSOLA ×" + String.format("%.3f", speed)
+                } else {
+                    mix = Mixer.render(pcmA, 0.0, pcmB, bStartOrig, leadIn, transSec, speed, true)
+                    note = "重采样 ×" + String.format("%.3f", speed)
+                }
+                val renderMs = System.currentTimeMillis() - t0
+
                 val at = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -158,7 +176,7 @@ class MainActivity : Activity() {
                 at.play()
                 track = at
                 runOnUiThread {
-                    log.text = String.format("播放中：%.0f → %.0f BPM，过渡 %.2fs（比率 %.3f）", ta.bpm, tb.bpm, transSec, ratio)
+                    log.text = String.format("%s · %.0f → %.0f BPM · 过渡 %.2fs · 渲染 %d ms", note, ta.bpm, tb.bpm, transSec, renderMs)
                 }
                 Thread.sleep(((leadIn + transSec + 1.2) * 1000).toLong())
                 try { at.stop(); at.release() } catch (_: Throwable) {}

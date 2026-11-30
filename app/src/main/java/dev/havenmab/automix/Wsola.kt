@@ -28,7 +28,8 @@ object Wsola {
         val wsum = FloatArray(outFrames)
 
         val hopOut = GRAIN / 2
-        val hopIn = hopOut * factor
+        // consume input faster when the output must be shorter (factor < 1)
+        val hopIn = hopOut / factor
 
         var k = 0
         while (true) {

@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var btnPlay: Button
     private lateinit var wsolaBox: CheckBox
+    private lateinit var bassBox: CheckBox
     private val io = Executors.newSingleThreadExecutor()
     private var track: AudioTrack? = null
 
@@ -55,12 +56,16 @@ class MainActivity : Activity() {
             text = "变速不变调（WSOLA）"
             isChecked = true
         }
+        bassBox = CheckBox(this).apply {
+            text = "低频交接（A 收低频 / B 放低频）"
+            isChecked = false
+        }
         val analyze = Button(this).apply { text = "分析（模型测速）" }
         val play = Button(this).apply { text = "试听过渡（8 拍）"; isEnabled = false }
         val stop = Button(this).apply { text = "停止" }
         btnPlay = play
 
-        listOf(title, log, row1, wsolaBox, analyze, play, stop).forEach {
+        listOf(title, log, row1, wsolaBox, bassBox, analyze, play, stop).forEach {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -130,6 +135,7 @@ class MainActivity : Activity() {
         val tb = b ?: return
         stopPlayback()
         val useWsola = wsolaBox.isChecked
+        val useBass = bassBox.isChecked
         log.text = if (useWsola) "渲染过渡（WSOLA）…" else "渲染过渡（重采样）…"
         io.execute {
             try {
@@ -155,10 +161,10 @@ class MainActivity : Activity() {
                     // WSOLA factor = output length / input length = bpmB / bpmA.
                     val factor = (tb.bpm / ta.bpm).coerceIn(0.8, 1.25)
                     val stretched = Wsola.stretch(pcmB, factor)
-                    mix = Mixer.render(pcmA, 0.0, stretched, bStartOrig * factor, leadIn, transSec, 1.0, true)
+                    mix = Mixer.render(pcmA, 0.0, stretched, bStartOrig * factor, leadIn, transSec, 1.0, useBass)
                     note = "WSOLA ×" + String.format("%.3f", factor)
                 } else {
-                    mix = Mixer.render(pcmA, 0.0, pcmB, bStartOrig, leadIn, transSec, speed, true)
+                    mix = Mixer.render(pcmA, 0.0, pcmB, bStartOrig, leadIn, transSec, speed, useBass)
                     note = "重采样 ×" + String.format("%.3f", speed)
                 }
                 val renderMs = System.currentTimeMillis() - t0

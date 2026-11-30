@@ -4,7 +4,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.tanh
 
 /**
  * Offline renderer for one transition: A tail fading out while B (optionally tempo-shifted)
@@ -92,7 +91,7 @@ object Mixer {
     }
 
     private fun pack(v: Float): Short {
-        val x = tanh(v.toDouble() * 1.1).toFloat()
-        return (x.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        // plain clamp: tanh colouring adds audible distortion at normal levels
+        return (v.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
     }
 }

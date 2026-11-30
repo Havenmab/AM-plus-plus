@@ -1,0 +1,182 @@
+package dev.havenmab.automix
+
+import android.app.Activity
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.concurrent.Executors
+import kotlin.math.max
+
+class MainActivity : Activity() {
+
+    private data class Track(val uri: Uri, val durationSec: Double, val bpm: Double, val firstBeat: Double)
+
+    private var uriA: Uri? = null
+    private var uriB: Uri? = null
+    private var a: Track? = null
+    private var b: Track? = null
+
+    private lateinit var log: TextView
+    private lateinit var btnPlay: Button
+    private val io = Executors.newSingleThreadExecutor()
+    private var track: AudioTrack? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 64, 48, 48)
+        }
+        val title = TextView(this).apply { text = "AutoMix Lab"; textSize = 22f }
+        log = TextView(this).apply {
+            text = "选择 A（当前歌）与 B（下一首），再点“分析”"
+            textSize = 14f
+            setPadding(0, 24, 0, 24)
+        }
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val pickA = Button(this).apply { text = "选择 A" }
+        val pickB = Button(this).apply { text = "选择 B" }
+        row1.addView(pickA, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row1.addView(pickB, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val analyze = Button(this).apply { text = "分析（模型测速）" }
+        val play = Button(this).apply { text = "试听过渡（8 拍）"; isEnabled = false }
+        val stop = Button(this).apply { text = "停止" }
+        btnPlay = play
+        listOf(title, log, row1, analyze, play, stop).forEach {
+            root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        setContentView(root)
+        pickA.setOnClickListener { pick(1) }
+        pickB.setOnClickListener { pick(2) }
+        analyze.setOnClickListener { analyzeAll() }
+        play.setOnClickListener { playTransition() }
+        stop.setOnClickListener { stopPlayback() }
+    }
+
+    private fun pick(code: Int) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, code)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) {}
+        when (requestCode) {
+            1 -> { uriA = uri; log.text = "A 已选择，等待 B" }
+            2 -> { uriB = uri; log.text = "B 已选择，点“分析”" }
+        }
+    }
+
+    private fun durationOf(uri: Uri): Double {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(this, uri)
+            (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+        } catch (t: Throwable) { 0.0 } finally { mmr.release() }
+    }
+
+    private fun analyzeAll() {
+        val ua = uriA ?: return
+        val ub = uriB ?: return
+        log.text = "分析中…（解码 + Beat This! 推理）"
+        io.execute {
+            try {
+                val model = BeatModel(this)
+                val ta = analyzeOne(ua, model)
+                val tb = analyzeOne(ub, model)
+                a = ta; b = tb
+                runOnUiThread {
+                    log.text = buildString {
+                        append("A: ")
+                        append(String.format("%.1f s · %.1f BPM · 首个重拍 %.2fs", ta.durationSec, ta.bpm, ta.firstBeat))
+                        append("\nB: ")
+                        append(String.format("%.1f s · %.1f BPM · 首个重拍 %.2fs", tb.durationSec, tb.bpm, tb.firstBeat))
+                        append(if (ta.bpm <= 0 || tb.bpm <= 0) "\n节拍检测失败" else "\n点“试听过渡”")
+                    }
+                    btnPlay.isEnabled = ta.bpm > 0 && tb.bpm > 0
+                }
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                runOnUiThread { log.text = "分析失败：" + msg }
+            }
+        }
+    }
+
+    private fun analyzeOne(uri: Uri, model: BeatModel): Track {
+        val mono = AudioDecoder.decode(this, uri, 22050, 1)
+        val res = model.analyze(mono.samples)
+        val firstBeat = res.beats.firstOrNull()?.toDouble() ?: 0.0
+        return Track(uri, durationOf(uri), res.bpm, firstBeat)
+    }
+
+    private fun playTransition() {
+        val ta = a ?: return
+        val tb = b ?: return
+        stopPlayback()
+        log.text = "渲染过渡…"
+        io.execute {
+            try {
+                val beatA = 60.0 / ta.bpm
+                val transSec = beatA * 8
+                val leadIn = 2.0
+                val aTailStart = max(0.0, ta.durationSec - transSec - leadIn - 1.0)
+                val windowA = ta.durationSec - aTailStart + 0.5
+                val pcmA = AudioDecoder.decode(this, ta.uri, Mixer.SR, 2, (aTailStart * 1_000_000).toLong(), (windowA * 1_000_000).toLong())
+                val pcmB = AudioDecoder.decode(this, tb.uri, Mixer.SR, 2, 0L, ((leadIn + transSec + 2.0) * 1_000_000).toLong())
+                val ratio = (ta.bpm / tb.bpm).coerceIn(0.9, 1.1)
+                val bStart = tb.firstBeat.coerceAtLeast(0.0)
+                val mix = Mixer.render(pcmA, 0.0, pcmB, bStart, leadIn, transSec, ratio, true)
+                val at = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(Mixer.SR)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(mix.size * 2)
+                    .build()
+                at.write(mix, 0, mix.size)
+                at.play()
+                track = at
+                runOnUiThread {
+                    log.text = String.format("播放中：%.0f → %.0f BPM，过渡 %.2fs（比率 %.3f）", ta.bpm, tb.bpm, transSec, ratio)
+                }
+                Thread.sleep(((leadIn + transSec + 1.2) * 1000).toLong())
+                try { at.stop(); at.release() } catch (_: Throwable) {}
+                if (track === at) track = null
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                runOnUiThread { log.text = "播放失败：" + msg }
+            }
+        }
+    }
+
+    private fun stopPlayback() {
+        try { track?.pause(); track?.flush(); track?.release() } catch (_: Throwable) {}
+        track = null
+    }
+
+    override fun onDestroy() {
+        stopPlayback()
+        io.shutdownNow()
+        super.onDestroy()
+    }
+}

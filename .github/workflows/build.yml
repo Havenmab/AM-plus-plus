@@ -1,0 +1,30 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+      - name: Fetch models
+        run: |
+          curl -sSL -o app/src/main/assets/logmel.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/logmel.onnx'
+          curl -sSL -o app/src/main/assets/beat_this_small0.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/beat_this_small0.onnx'
+          ls -l app/src/main/assets
+      - name: Build
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: automix-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,2 @@
+# Models are fetched in CI, never committed
+app/src/main/assets/*.onnx

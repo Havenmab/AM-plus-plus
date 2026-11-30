@@ -305,6 +305,28 @@ object MixFeatures {
         }
     }
 
+    internal fun withModelVocalScores(bars: List<Bar>, chunks: List<VocalModel.Chunk>?): List<Bar> {
+        if (chunks.isNullOrEmpty()) return bars
+        return bars.map { bar ->
+            var covered = 0.0
+            var scoreSeconds = 0.0
+            for (chunk in chunks) {
+                val seconds = minOf(bar.endSec, chunk.endSec) - maxOf(bar.startSec, chunk.startSec)
+                if (seconds > 0.0) {
+                    covered += seconds
+                    scoreSeconds += seconds * chunk.score
+                }
+            }
+            if (covered == 0.0) bar else {
+                val duration = bar.endSec - bar.startSec
+                // 小节跨过模型窗口边缘时，未覆盖的部分沿用 HPSS 分数。
+                val uncovered = (duration - covered).coerceAtLeast(0.0)
+                val score = (scoreSeconds + uncovered * bar.vocalScore) / (covered + uncovered)
+                bar.copy(vocalScore = score.coerceIn(0.0, 1.0))
+            }
+        }
+    }
+
     internal fun barStarts(beats: FloatArray, downbeats: FloatArray, durationSec: Double): List<Double> {
         val downbeatTimes = timingPoints(downbeats, durationSec)
         if (downbeatTimes.isNotEmpty()) return downbeatTimes

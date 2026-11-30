@@ -15,23 +15,35 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.roundToLong
 
 class MainActivity : Activity() {
 
-    private data class Track(val uri: Uri, val features: MixPlanner.Track)
+    private data class Track(
+        val uri: Uri,
+        val features: MixPlanner.Track,
+        val previewPcm: PreviewPcm? = null,
+        val vocal: VocalModel.Result? = null
+    )
     private data class Transition(val a: Track, val b: Track, val plan: MixPlan)
 
-    private var uriA: Uri? = null
-    private var uriB: Uri? = null
+    private class Selection(val uri: Uri) {
+        // 由串行分析线程访问，换歌时替换整个选择。
+        var analyzed: Track? = null
+    }
+
+    private var selectionA: Selection? = null
+    private var selectionB: Selection? = null
     private var transition: Transition? = null
-    private var analysisRevision = 0
-    private var playbackRevision = 0
+    @Volatile private var analysisRevision = 0
+    @Volatile private var playbackRevision = 0
 
     private lateinit var log: TextView
     private lateinit var btnPlay: Button
     private lateinit var tempoSyncBox: CheckBox
     private lateinit var bassBox: CheckBox
     private val io = Executors.newSingleThreadExecutor()
+    private val vocalModel = lazy(LazyThreadSafetyMode.NONE) { VocalModel.open { assets.open(VocalModel.ASSET_NAME) } }
     private var track: AudioTrack? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +90,7 @@ class MainActivity : Activity() {
             val current = transition ?: return@setOnCheckedChangeListener
             stopPlayback()
             val plan = setTransition(current.a, current.b)
-            log.text = planSummary(plan) + "\n" + plan.reason
+            log.text = planSummary(plan) + "\n" + vocalSummary(current.a, current.b) + "\n" + plan.reason
         }
     }
 
@@ -98,8 +110,8 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) {}
         when (requestCode) {
-            1 -> { uriA = uri; log.text = "A 已选择，等待 B" }
-            2 -> { uriB = uri; log.text = "B 已选择，点“分析”" }
+            1 -> { selectionA = Selection(uri); log.text = "A 已选择，等待 B" }
+            2 -> { selectionB = Selection(uri); log.text = "B 已选择，点“分析”" }
             else -> return
         }
         analysisRevision++
@@ -110,8 +122,8 @@ class MainActivity : Activity() {
     }
 
     private fun analyzeAll() {
-        val ua = uriA ?: return
-        val ub = uriB ?: return
+        val selectedA = selectionA ?: return
+        val selectedB = selectionB ?: return
         val revision = ++analysisRevision
         transition = null
         btnPlay.isEnabled = false
@@ -119,20 +131,41 @@ class MainActivity : Activity() {
         stopPlayback()
         log.text = "分析中…（Beat This! 推理与音频特征）"
         io.execute {
+            fun isCurrent() = revision == analysisRevision
+            if (!isCurrent()) return@execute
             try {
                 val t0 = System.currentTimeMillis()
-                val model = BeatModel(this)
-                val ta = analyzeOne(ua, model)
-                val tb = analyzeOne(ub, model)
+                val cachedA = selectedA.analyzed
+                val cachedB = selectedB.analyzed
+                val needsAnalysis = cachedA == null || cachedB == null
+                val (a, b) = if (cachedA != null && cachedB != null) cachedA to cachedB else {
+                    BeatModel(this).use { model ->
+                        val a = cachedA ?: analyzeOne(selectedA.uri, model)
+                        if (!isCurrent()) return@execute
+                        a to (cachedB ?: analyzeOne(selectedB.uri, model))
+                    }
+                }
+                if (!isCurrent()) return@execute
+                val playable = a.features.bpm > 0 && b.features.bpm > 0 &&
+                    a.features.durationSec > 0 && b.features.durationSec > 0
+                val model = if (playable && needsAnalysis) vocalModel.value else null
+                if (model != null) runOnUiThread {
+                    if (isCurrent()) log.text = "分析中…（MDX 人声推理）"
+                }
+                val ta = if (model != null && cachedA == null) analyzeVocals(a, model, tail = true, isCurrent = ::isCurrent) else a
+                if (!isCurrent()) return@execute
+                if (playable) selectedA.analyzed = ta
+                val tb = if (model != null && cachedB == null) analyzeVocals(b, model, tail = false, isCurrent = ::isCurrent) else b
+                if (!isCurrent()) return@execute
+                if (playable) selectedB.analyzed = tb
                 val dt = (System.currentTimeMillis() - t0) / 1000.0
                 runOnUiThread {
-                    if (revision != analysisRevision) return@runOnUiThread
-                    val plan = if (ta.features.bpm > 0 && tb.features.bpm > 0 &&
-                        ta.features.durationSec > 0 && tb.features.durationSec > 0
-                    ) setTransition(ta, tb) else null
+                    if (!isCurrent()) return@runOnUiThread
+                    val plan = if (playable) setTransition(ta, tb) else null
                     log.text = trackSummary("A", ta.features) + "\n" + trackSummary("B", tb.features) +
                         String.format("\n分析耗时 %.1f s", dt) +
-                        (if (plan == null) "\n节拍检测失败" else "\n" + planSummary(plan) + "\n" + plan.reason)
+                        (if (plan == null) "\n节拍检测失败" else
+                            "\n" + vocalSummary(ta, tb) + "\n" + planSummary(plan) + "\n" + plan.reason)
                 }
             } catch (t: Throwable) {
                 val msg = t.message ?: t.javaClass.simpleName
@@ -154,6 +187,29 @@ class MainActivity : Activity() {
             MixFeatures.firstAudibleSec(pcm.samples, pcm.channels), MixFeatures.rmsWindows(pcm.samples, pcm.channels),
             features.loudness
         ))
+    }
+
+    private fun analyzeVocals(track: Track, model: VocalModel, tail: Boolean, isCurrent: () -> Boolean): Track {
+        if (!isCurrent()) return track
+        val total = PreviewPcm.frame(track.features.durationSec)
+        val frames = minOf(total, (VocalModel.WINDOW_SECONDS * Mixer.SR).toLong())
+        if (frames <= 0) return track
+        val first = if (tail) total - frames else 0L
+        val decoded = try {
+            decodeWindow(track.uri, PreviewPcm.seconds(first), PreviewPcm.seconds(frames))
+        } catch (_: Exception) {
+            return track
+        }
+        if (decoded.frames == 0 || !isCurrent()) return track
+        // 裁掉解码器在窗口边缘多给的采样，避免刚满两块时再推理一个残块。
+        val pcm = if (decoded.frames > frames) decoded.copy(samples = decoded.samples.copyOf(2 * frames.toInt())) else decoded
+        val window = PreviewPcm(first, pcm)
+        val vocal = model.analyze(window.pcm, window.startSec, isCurrent)
+        return track.copy(
+            features = track.features.copy(bars = MixFeatures.withModelVocalScores(track.features.bars, vocal?.chunks)),
+            previewPcm = window,
+            vocal = vocal
+        )
     }
 
     private fun setTransition(a: Track, b: Track): MixPlan {
@@ -185,6 +241,20 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun vocalSummary(a: Track, b: Track): String {
+        fun score(track: Track, tail: Boolean): Double {
+            track.vocal?.chunks?.maxOfOrNull { it.score }?.let { return it }
+            val duration = track.features.durationSec
+            val start = if (tail) (duration - VocalModel.WINDOW_SECONDS).coerceAtLeast(0.0) else 0.0
+            val end = minOf(duration, start + VocalModel.WINDOW_SECONDS)
+            return track.features.bars.filter { it.startSec < end && it.endSec > start }.maxOfOrNull { it.vocalScore } ?: 0.0
+        }
+        val results = listOfNotNull(a.vocal, b.vocal)
+        val method = if (results.isEmpty()) "HPSS" else "${results.sumOf { it.inferenceMs }}ms"
+        val ep = if (method == "model") " ep=" + VocalModel.epName else ""
+        return String.format(Locale.ROOT, "vocal: model=%s%s A=%.2f B=%.2f", method, ep, score(a, true), score(b, false))
+    }
+
     private fun playTransition() {
         val (ta, tb, plan) = transition ?: return
         stopPlayback()
@@ -195,13 +265,16 @@ class MainActivity : Activity() {
             handoff == null -> " · 已手动关闭低频交接"
             else -> " · 已手动开启低频交接"
         }
-        log.text = "渲染过渡…\n" + planSummary(plan)
+        val vocalStatus = vocalSummary(ta, tb)
+        log.text = "渲染过渡…\n" + planSummary(plan) + "\n" + vocalStatus
         io.execute {
+            if (revision != playbackRevision) return@execute
             try {
                 val t0 = System.currentTimeMillis()
                 val preview = Mixer.Preview(plan, tb.features.durationSec)
-                val pcmA = decodeWindow(ta.uri, preview.aDecodeStartSec, preview.aDecodeDurationSec)
-                val pcmB = decodeWindow(tb.uri, preview.bDecodeStartSec, preview.bDecodeDurationSec)
+                val pcmA = renderPcm(ta, preview.aDecodeStartSec, preview.aDecodeDurationSec)
+                val pcmB = renderPcm(tb, preview.bDecodeStartSec, preview.bDecodeDurationSec)
+                if (revision != playbackRevision) return@execute
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
                 val mix = preview.render(pcmA, pcmB, handoff)
                 val renderMs = System.currentTimeMillis() - t0
@@ -231,7 +304,8 @@ class MainActivity : Activity() {
                     track = at
                     try {
                         at.play()
-                        log.text = planSummary(plan) + String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
+                        log.text = planSummary(plan) + "\n" + vocalStatus +
+                            String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
                         val playbackMs = mix.size * 500L / Mixer.SR
                         log.postDelayed({ if (track === at) stopPlayback() }, playbackMs + 200)
                     } catch (t: Throwable) {
@@ -246,8 +320,12 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderPcm(track: Track, start: Double, duration: Double): AudioDecoder.Pcm =
+        track.previewPcm?.read(start, duration) { from, length -> decodeWindow(track.uri, from, length) }
+            ?: decodeWindow(track.uri, start, duration)
+
     private fun decodeWindow(uri: Uri, start: Double, duration: Double): AudioDecoder.Pcm =
-        AudioDecoder.decode(this, uri, Mixer.SR, 2, (start * 1_000_000).toLong(), (duration * 1_000_000).toLong())
+        AudioDecoder.decode(this, uri, Mixer.SR, 2, (start * 1_000_000).roundToLong(), (duration * 1_000_000).roundToLong())
 
     private fun stopPlayback() {
         playbackRevision++
@@ -258,7 +336,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         analysisRevision++
         stopPlayback()
-        io.shutdownNow()
+        io.execute { if (vocalModel.isInitialized()) vocalModel.value?.close() }
+        io.shutdown()
         super.onDestroy()
     }
 }

@@ -12,7 +12,7 @@ import kotlin.math.exp
  * logmel.onnx : audio[1, N] @ 22050 Hz -> mel[frames, 128] @ 50 fps
  * beat_this_small0.onnx : mel[1, frames<=1500, 128] -> beat/downbeat logits[frames]
  */
-class BeatModel(context: Context) {
+class BeatModel(context: Context) : AutoCloseable {
 
     data class Result(val bpm: Double, val beats: FloatArray, val downbeats: FloatArray, val melFrames: Int)
 
@@ -25,8 +25,17 @@ class BeatModel(context: Context) {
             setIntraOpNumThreads(2)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
-        logmel = env.createSession(readAsset(context, "logmel.onnx"), opts)
-        beat = env.createSession(readAsset(context, "beat_this_small0.onnx"), opts)
+        try {
+            logmel = env.createSession(readAsset(context, "logmel.onnx"), opts)
+            try {
+                beat = env.createSession(readAsset(context, "beat_this_small0.onnx"), opts)
+            } catch (failure: Throwable) {
+                logmel.close()
+                throw failure
+            }
+        } finally {
+            opts.close()
+        }
     }
 
     fun analyze(mono22k: FloatArray): Result {
@@ -121,4 +130,12 @@ class BeatModel(context: Context) {
 
     private fun readAsset(context: Context, name: String): ByteArray =
         context.assets.open(name).use { it.readBytes() }
+
+    override fun close() {
+        try {
+            beat.close()
+        } finally {
+            logmel.close()
+        }
+    }
 }

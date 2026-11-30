@@ -3,11 +3,23 @@ package dev.havenmab.automix
 import org.junit.Test
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
 
 class MixFeaturesTest {
     private val RATE = MixFeatures.SAMPLE_RATE
+
+    @Test
+    fun combinesSixSecondScoresAcrossFourAndEightSecondBars() {
+        fun bar(from: Double, to: Double) = MixFeatures.Bar(from, to, 0.2, 0.0, 0.4, 0.0)
+        val chunks = listOf(VocalModel.Chunk(0.0, 6.0, 0.8), VocalModel.Chunk(6.0, 12.0, 0.2))
+        val four = MixFeatures.withModelVocalScores(listOf(bar(0.0, 4.0), bar(4.0, 8.0)), chunks)
+        check(abs(four[0].vocalScore - 0.8) < 1e-9 && abs(four[1].vocalScore - 0.5) < 1e-9)
+        val eight = MixFeatures.withModelVocalScores(listOf(bar(0.0, 8.0), bar(8.0, 16.0), bar(16.0, 24.0)), chunks)
+        check(abs(eight[0].vocalScore - 0.65) < 1e-9 && abs(eight[1].vocalScore - 0.30) < 1e-9)
+        check(eight[2].vocalScore == 0.4)
+    }
 
     @Test
     fun findsIntroBeforeAnyBeatAndKeepsQuietAudio() {

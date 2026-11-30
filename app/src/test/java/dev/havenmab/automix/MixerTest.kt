@@ -13,6 +13,26 @@ class MixerTest {
     private val rate = Mixer.SR
 
     @Test
+    fun reusesTheDecodedVocalWindowAndReadsOnlyMissingFrames() {
+        fun pcm(from: Int, count: Int) = AudioDecoder.Pcm(FloatArray(count * 2) { i ->
+            ((from + i / 2) * if (i % 2 == 0) 1 else -1).toFloat()
+        }, rate, 2)
+        val cache = PreviewPcm(100, pcm(100, 200))
+        val reads = ArrayList<Pair<Int, Int>>()
+        fun decode(from: Double, duration: Double): AudioDecoder.Pcm {
+            val first = (from * rate).roundToInt()
+            val count = (duration * rate).roundToInt()
+            reads.add(first to count)
+            return pcm(first, count)
+        }
+        val contained = cache.read(120.0 / rate, 50.0 / rate, ::decode)
+        check(reads.isEmpty() && contained.samples.contentEquals(pcm(120, 50).samples))
+        val spanning = cache.read(80.0 / rate, 250.0 / rate, ::decode)
+        check(reads == listOf(80 to 20, 300 to 30))
+        check(spanning.samples.contentEquals(pcm(80, 250).samples))
+    }
+
+    @Test
     fun mixesTheFirstIntroSamplesDuringTheFade() {
         val a = mono(FloatArray(rate))
         val b = mono(FloatArray(rate) { if (it < rate / 5) 0.4f else 0.1f })

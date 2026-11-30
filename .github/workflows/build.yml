@@ -26,9 +26,18 @@ jobs:
           mkdir -p app/src/main/assets
           curl -fsSL --retry 3 -o app/src/main/assets/logmel.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/logmel.onnx'
           curl -fsSL --retry 3 -o app/src/main/assets/beat_this_small0.onnx 'https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/beat_this_small0.onnx'
+          curl -fsSL --retry 3 -o app/src/main/assets/vocal_mdx.onnx 'https://huggingface.co/Francasio/sing-android-weights-db/resolve/59a17c61e7784cb87d69a7347a50048e4b627314/UVR_MDXNET_1_9703_qdq16.onnx'
+          sha256sum -c <<< 'c19f65e7dffc1491649b2db28840c68fc0605bf1c4a0be2ea363b36f2d68c982  app/src/main/assets/vocal_mdx.onnx'
           ls -l app/src/main/assets
       - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          ort_native="$RUNNER_TEMP/automix-ort"
+          mkdir -p "$ort_native"
+          curl -fsSL --retry 3 -o "$ort_native/ort.jar" 'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.19.2/onnxruntime-1.19.2.jar'
+          unzip -j "$ort_native/ort.jar" 'ai/onnxruntime/native/linux-x64/libonnxruntime*.so' -d "$ort_native"
+          export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Donnxruntime.native.path=$ort_native"
+          export AUTOMIX_VOCAL_MODEL="$GITHUB_WORKSPACE/app/src/main/assets/vocal_mdx.onnx"
+          gradle testDebugUnitTest --no-daemon --stacktrace
       - name: Build
         run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4

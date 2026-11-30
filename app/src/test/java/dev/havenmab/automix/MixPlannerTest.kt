@@ -9,6 +9,17 @@ class MixPlannerTest {
     private val cMajor = MixFeatures.Key(0, true)
 
     @Test
+    fun plansAgainstTheFirstVocalBarFromModelScores() {
+        val a = track()
+        val b = track(vocals = { it == 0 || it >= 3 })
+        val chunks = listOf(VocalModel.Chunk(0.0, 6.0, 0.01), VocalModel.Chunk(6.0, 12.0, 0.9))
+        val scored = b.copy(bars = MixFeatures.withModelVocalScores(b.bars, chunks))
+        check(MixPlanner.plan(a, b).vocalStartBSec == 0.0)
+        val plan = MixPlanner.plan(a, scored)
+        check(plan.vocalStartBSec == 6.0 && plan.bSourceStartSec + plan.transitionDurationSec <= 5.85) { plan }
+    }
+
+    @Test
     fun keepsIntroAheadOfFirstDownbeatAndFadesBeforeTheEnd() {
         val a = track(key = cMajor, vocals = { it in 2..7 }, duration = 100.0)
         val b = track(key = cMajor, vocals = { it >= 6 }, duration = 92.0)

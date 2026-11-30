@@ -1,46 +1,40 @@
 package dev.havenmab.automix
 
 import android.content.Context
+import android.os.Build
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
+import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.exp
 
-/**
- * Beat This! (small0) + its log-mel front-end, both ONNX.
- * logmel.onnx : audio[1, N] @ 22050 Hz -> mel[frames, 128] @ 50 fps
- * beat_this_small0.onnx : mel[1, frames<=1500, 128] -> beat/downbeat logits[frames]
- */
-class BeatModel(context: Context) : AutoCloseable {
+/** Beat This! small0 和 log-mel 前端，模型在 22050 Hz 输入上输出每秒 50 帧。 */
+class BeatModel internal constructor(readAsset: (String) -> ByteArray, nnapiCacheDir: File? = null) : AutoCloseable {
+    constructor(context: Context) : this(
+        { name -> context.assets.open(name).use { it.readBytes() } },
+        // Android 10 起可以要求 NNAPI 只选用硬件驱动，避免把参考 CPU 实现计作加速。
+        if (Build.VERSION.SDK_INT >= 29) context.cacheDir else null
+    )
 
-    data class Result(val bpm: Double, val beats: FloatArray, val downbeats: FloatArray, val melFrames: Int)
+    data class Result(val bpm: Double, val beats: FloatArray, val downbeats: FloatArray, val melFrames: Int, val ep: String)
 
     private val env = OrtEnvironment.getEnvironment()
-    private val logmel: OrtSession
-    private val beat: OrtSession
+    private val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+    private val logmel = OrtModelSession(env, readAsset("logmel.onnx"), threads)
+    private val beat: OrtModelSession
 
     init {
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(2)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        }
         try {
-            logmel = env.createSession(readAsset(context, "logmel.onnx"), opts)
-            try {
-                beat = env.createSession(readAsset(context, "beat_this_small0.onnx"), opts)
-            } catch (failure: Throwable) {
-                logmel.close()
-                throw failure
-            }
-        } finally {
-            opts.close()
+            beat = OrtModelSession(env, readAsset("beat_this_small0.onnx"), threads, nnapiCacheDir)
+        } catch (failure: Throwable) {
+            logmel.close()
+            throw failure
         }
     }
 
     fun analyze(mono22k: FloatArray): Result {
         val mel = runLogmel(mono22k)
-        val frames = mel.size / 128
+        val frames = mel.size / MEL_BINS
         val (beatLogits, downLogits) = runBeat(mel, frames)
         val beatTimes = pickPeaks(beatLogits)
         val downTimes = pickPeaks(downLogits)
@@ -50,58 +44,41 @@ class BeatModel(context: Context) : AutoCloseable {
             val median = diffs[diffs.size / 2]
             if (median > 1e-3f) 60.0 / median else 0.0
         } else 0.0
-        return Result(bpm, beatTimes, downTimes, frames)
+        return Result(bpm, beatTimes, downTimes, frames, beat.ep)
     }
 
     private fun runLogmel(mono: FloatArray): FloatArray {
-        val chunk = 22050 * 30
-        val outs = ArrayList<FloatArray>()
+        val mel = FloatArray(logmelFrameCount(mono.size) * MEL_BINS)
         var pos = 0
+        var offset = 0
         while (pos < mono.size) {
-            val n = minOf(chunk, mono.size - pos)
-            val slice = FloatArray(n)
-            System.arraycopy(mono, pos, slice, 0, n)
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(slice), longArrayOf(1, n.toLong())).use { t ->
+            val n = minOf(LOGMEL_CHUNK_SAMPLES, mono.size - pos)
+            val input = FloatBuffer.wrap(mono, pos, n).slice()
+            val count = logmelFrameCount(n) * MEL_BINS
+            OnnxTensor.createTensor(env, input, longArrayOf(1, n.toLong())).use { t ->
                 logmel.run(mapOf("audio" to t)).use { r ->
-                    val o = r[0].value
-                    @Suppress("UNCHECKED_CAST")
-                    val arr = o as Array<FloatArray>   // [frames,128]
-                    val flat = FloatArray(arr.size * 128)
-                    for (f in arr.indices) System.arraycopy(arr[f], 0, flat, f * 128, 128)
-                    outs.add(flat)
+                    // 居中分帧会包含块末端的中心点。下一块包含同一时刻，只保留 [起点, 终点)。
+                    (r[0] as OnnxTensor).floatBuffer.get(mel, offset, count)
                 }
             }
             pos += n
+            offset += count
         }
-        var total = 0
-        for (o in outs) total += o.size
-        val mel = FloatArray(total)
-        var off = 0
-        for (o in outs) { System.arraycopy(o, 0, mel, off, o.size); off += o.size }
         return mel
     }
 
     private fun runBeat(mel: FloatArray, frames: Int): Pair<FloatArray, FloatArray> {
-        val maxChunk = 1500
         val beatOut = FloatArray(frames)
         val downOut = FloatArray(frames)
         var start = 0
         while (start < frames) {
-            val n = minOf(maxChunk, frames - start)
-            val buf = FloatBuffer.allocate(n * 128)
-            for (f in 0 until n) buf.put(mel, (start + f) * 128, 128)
-            buf.rewind()
-            val shape = longArrayOf(1, n.toLong(), 128)
+            val n = minOf(BEAT_CHUNK_FRAMES, frames - start)
+            val buf = FloatBuffer.wrap(mel, start * MEL_BINS, n * MEL_BINS).slice()
+            val shape = longArrayOf(1, n.toLong(), MEL_BINS.toLong())
             OnnxTensor.createTensor(env, buf, shape).use { t ->
                 beat.run(mapOf("mel" to t)).use { r ->
-                    val b = (r.get("beat_logits").get().value as Array<FloatArray>)[0]
-                    val d = (r.get("downbeat_logits").get().value as Array<FloatArray>)[0]
-                    for (i in 0 until n) {
-                        if (start + i < frames) {
-                            beatOut[start + i] = b[i]
-                            downOut[start + i] = d[i]
-                        }
-                    }
+                    (r.get("beat_logits").get() as OnnxTensor).floatBuffer.get(beatOut, start, n)
+                    (r.get("downbeat_logits").get() as OnnxTensor).floatBuffer.get(downOut, start, n)
                 }
             }
             start += n
@@ -109,10 +86,10 @@ class BeatModel(context: Context) : AutoCloseable {
         return beatOut to downOut
     }
 
-    /** logits -> sigmoid -> local maxima; 50 fps here. */
+    /** 在 50 fps 的时间轴上选取通过 sigmoid 门限的局部峰。 */
     private fun pickPeaks(logits: FloatArray): FloatArray {
         val thr = 0.5f
-        val minGap = 5   // 0.1 s
+        val minGap = 5
         val out = ArrayList<Float>()
         var last = -minGap
         for (i in logits.indices) {
@@ -121,15 +98,12 @@ class BeatModel(context: Context) : AutoCloseable {
             val prev = if (i > 0) 1f / (1f + exp(-logits[i - 1])) else 0f
             val next = if (i + 1 < logits.size) 1f / (1f + exp(-logits[i + 1])) else 0f
             if (p >= prev && p >= next && i - last >= minGap) {
-                out.add(i / 50f)
+                out.add(i / FPS.toFloat())
                 last = i
             }
         }
         return out.toFloatArray()
     }
-
-    private fun readAsset(context: Context, name: String): ByteArray =
-        context.assets.open(name).use { it.readBytes() }
 
     override fun close() {
         try {
@@ -137,5 +111,14 @@ class BeatModel(context: Context) : AutoCloseable {
         } finally {
             logmel.close()
         }
+    }
+
+    companion object {
+        private const val FPS = 50
+        private const val MEL_BINS = 128
+        private const val LOGMEL_HOP = MixFeatures.SAMPLE_RATE / FPS
+        private const val BEAT_CHUNK_FRAMES = 30 * FPS
+        private const val LOGMEL_CHUNK_SAMPLES = BEAT_CHUNK_FRAMES * LOGMEL_HOP
+        internal fun logmelFrameCount(samples: Int): Int = (samples + LOGMEL_HOP - 1) / LOGMEL_HOP
     }
 }

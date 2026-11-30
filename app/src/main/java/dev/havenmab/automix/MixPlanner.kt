@@ -13,6 +13,7 @@ enum class TransitionMode { STRETCH, BRIDGE, CROSSFADE }
 
 /** 变速比为 A 每输出一秒所消耗的源音频秒数。 */
 data class MixPlan(
+    // A 源时间上的实际过渡起点，已经计入对齐偏移。
     val transitionStartSec: Double,
     val bSourceStartSec: Double = 0.0,
     val transitionBars: Int,
@@ -23,7 +24,7 @@ data class MixPlan(
     val curve: MixCurve,
     val reason: String,
     val stretchTarget: StretchTarget = StretchTarget.NONE,
-    // 实际淡出起点与 A 对齐拍点的差值，单位为 A 源音频秒。
+    // A 源时间上的偏移：实际过渡起点减去对齐拍点。供诊断使用。
     val alignOffsetSec: Double = 0.0,
     val aRmsDb: Double = Double.NEGATIVE_INFINITY,
     val bRmsDb: Double = Double.NEGATIVE_INFINITY,
@@ -128,7 +129,7 @@ object MixPlanner {
 
         fun select(bStart: Double, bars: Int, seconds: Double): Selection? {
             if (!bRms.isAudible(bStart, seconds)) return null
-            val fallbackAlignment = alignment(aGrid, bGrid, bStart, ratio, mode == TransitionMode.STRETCH)
+            val fallbackAlignment = alignment(aGrid, bGrid, bStart, seconds, ratio, mode == TransitionMode.STRETCH)
             val bridge = if (mode == TransitionMode.BRIDGE) bridgeAlignment(aGrid, bGrid, bStart, seconds) else null
             val alignment = bridge ?: fallbackAlignment
             val sourceSeconds = seconds * ratio
@@ -271,17 +272,28 @@ object MixPlanner {
         )
     }
 
-    private fun alignment(a: BeatGrid, b: BeatGrid, bSourceStart: Double, ratio: Double, matchTempo: Boolean): Alignment {
-        val bDownbeat = b.downbeats.firstOrNull { it >= bSourceStart }
-        val useDownbeats = a.downbeats.isNotEmpty() && bDownbeat != null
-        val grid = if (useDownbeats) a.downbeats else a.beats.ifEmpty { a.downbeats }
-        val bAnchor = if (useDownbeats) bDownbeat else {
-            b.beats.firstOrNull { it >= bSourceStart } ?: bDownbeat
+    private fun alignment(
+        a: BeatGrid, b: BeatGrid, bSourceStart: Double, seconds: Double, speed: Double, matchTempo: Boolean
+    ): Alignment {
+        val beatGrid = a.beats.ifEmpty { a.downbeats }
+        if (!matchTempo) return Alignment(0.0, beatGrid, null)
+
+        fun alignFirst(grid: List<Double>, bGrid: List<Double>, description: String): Alignment? {
+            val bAnchor = bGrid.firstOrNull { it >= bSourceStart && it < bSourceStart + seconds } ?: return null
+            // A 的起点 = A 拍点 - B 的输出延时 × A 的速度。
+            val offset = -(bAnchor - bSourceStart) * speed
+            val starts = grid.mapIndexedNotNull { index, anchor ->
+                val start = anchor + offset
+                // 该锚点须是淡入后遇到的第一个拍点，避免报告对齐了后面的小节。
+                start.takeIf { it >= 0.0 && (index == 0 || grid[index - 1] < it - 1e-9) }
+            }
+            return if (starts.isEmpty()) null else Alignment(offset, starts, description)
         }
-        if (!matchTempo || grid.isEmpty() || bAnchor == null) return Alignment(0.0, grid, null)
-        // B 保持原速。把 B 的拍点延时换算成 A 源时间，向前平移每个候选拍点。
-        val offset = -(bAnchor - bSourceStart) * ratio
-        return shiftedAlignment(grid, offset, if (useDownbeats) "A 与 B 的重拍对齐" else "按首个可用节拍对齐")
+
+        val bBeats = b.beats.ifEmpty { b.downbeats }
+        return alignFirst(a.downbeats, b.downbeats, "A 与 B 的重拍对齐")
+            ?: alignFirst(beatGrid, bBeats, "按首个可用节拍对齐")
+            ?: Alignment(0.0, beatGrid, null)
     }
 
     private fun bridgeAlignment(a: BeatGrid, b: BeatGrid, bStart: Double, seconds: Double): Alignment? {

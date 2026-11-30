@@ -1,5 +1,6 @@
 package dev.havenmab.automix
 
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -13,7 +14,8 @@ object Mixer {
 
     internal class Preview(val plan: MixPlan, bDurationSec: Double) {
         private val speed = aSpeed(plan.tempoRatio, plan.stretchTarget, plan.transitionMode)
-        private val leadIn = minOf(2.0, plan.transitionStartSec / speed)
+        private val leadInFrames = (minOf(2.0, plan.transitionStartSec / speed) * SR).toInt()
+        private val leadIn = leadInFrames.toDouble() / SR
         private val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
         private val fadeSec = plan.transitionDurationSec
         private val tailSec = (bDurationSec - plan.bSourceStartSec - fadeSec).coerceIn(0.0, 1.0)
@@ -26,12 +28,39 @@ object Mixer {
 
         fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double? = plan.bassHandoffAt): ShortArray =
             Mixer.render(
-                a, aLeadStart - aDecodeStartSec - plan.alignOffsetSec, b, bDecodeStartSec,
+                // 规划给出的起点已经对齐，试听直接使用该源时间。
+                a, aLeadStart - aDecodeStartSec, b, bDecodeStartSec,
                 leadIn, fadeSec, speed, plan.curve, bassHandoffAt ?: plan.bassHandoffAt, tailSec,
-                bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget, alignOffsetSec = plan.alignOffsetSec,
+                bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget,
                 transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null,
                 bGainDb = plan.bGainDb, preMixLufs = plan.preMixLufs
             )
+
+        fun downbeatAlignment(aDownbeats: FloatArray, bDownbeats: FloatArray): DownbeatAlignment {
+            // 两边都取过渡内最早实际播放的重拍，统一换算到试听第一帧后的时间。
+            val aDown = firstDownbeat(aDownbeats, plan.transitionStartSec, fadeSec * speed)
+            val bDown = firstDownbeat(bDownbeats, bDecodeStartSec, fadeSec)
+            return DownbeatAlignment(aDown?.let { (it - aLeadStart) / speed }, bDown?.let { leadIn + it - bDecodeStartSec })
+        }
+
+        private fun firstDownbeat(times: FloatArray, start: Double, duration: Double): Double? {
+            var nearest = Double.POSITIVE_INFINITY
+            for (time in times) {
+                val seconds = time.toDouble()
+                if (seconds >= start - 1e-9 && seconds < start + duration && seconds < nearest) nearest = seconds
+            }
+            return nearest.takeIf { it.isFinite() }
+        }
+    }
+
+    internal data class DownbeatAlignment(val aDownSec: Double?, val bDownSec: Double?) {
+        val deltaMs: Double? get() = if (aDownSec != null && bDownSec != null) (aDownSec - bDownSec) * 1000 else null
+
+        fun statusLine(): String {
+            fun seconds(value: Double?) = value?.let { String.format(Locale.ROOT, "%.3fs", it) } ?: "—"
+            val delta = deltaMs?.let { String.format(Locale.ROOT, "%+.2fms", it) } ?: "—"
+            return "align: aDown=${seconds(aDownSec)} bDown=${seconds(bDownSec)} delta=$delta"
+        }
     }
 
     /** aStartSec 是应用对齐偏移前、A 相对解码窗口的试听起点。 */

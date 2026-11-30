@@ -129,6 +129,42 @@ class MixerTest {
     }
 
     @Test
+    fun alignsTheFirstDownbeatsInTheRenderedPreviewAtPointNineTwoSpeed() {
+        val speed = 0.92
+        val aDownbeats = FloatArray(10) { it * 2f }
+        val bDownbeats = FloatArray(5) { (0.875 + it * 2.0 / speed).toFloat() }
+        val a = MixPlanner.Track(120.0, floatArrayOf(), aDownbeats, emptyList(), null, 19.0)
+        val b = MixPlanner.Track(110.4, floatArrayOf(), bDownbeats, emptyList(), null, 10.0, firstAudibleSec = 0.25)
+        val plan = MixPlanner.plan(a, b)
+        check(abs(plan.tempoRatio - speed) < 1e-9 && "A 与 B 的重拍对齐" in plan.reason) { plan }
+        check(abs(plan.alignOffsetSec + 0.625 * speed) < 1e-9) { plan }
+        val preview = Mixer.Preview(plan, b.durationSec)
+        val alignment = preview.downbeatAlignment(aDownbeats, bDownbeats)
+        check(abs(checkNotNull(alignment.deltaMs)) < 10.0) { alignment.statusLine() }
+        check(abs(checkNotNull(alignment.bDownSec) - 2.625) < 1e-9) { alignment.statusLine() }
+
+        fun pulses(downbeats: FloatArray, start: Double, duration: Double, channel: Int): AudioDecoder.Pcm {
+            val samples = FloatArray((duration * rate).roundToInt() * 2)
+            for (time in downbeats) {
+                val index = 2 * ((time - start) * rate).roundToInt() + channel
+                if (index in samples.indices) samples[index] = 0.65f
+            }
+            return AudioDecoder.Pcm(samples, rate, 2)
+        }
+        val pcmA = pulses(aDownbeats, preview.aDecodeStartSec, preview.aDecodeDurationSec, 0)
+        val pcmB = pulses(bDownbeats, preview.bDecodeStartSec, preview.bDecodeDurationSec, 1)
+        val mix = preview.render(pcmA, pcmB, bassHandoffAt = null)
+        val expected = (2.625 * rate).roundToInt()
+        val search = (expected - rate / 20)..(expected + rate / 20)
+        val aPeak = search.maxBy { abs(mix[2 * it].toInt()) }
+        val bPeak = search.maxBy { abs(mix[2 * it + 1].toInt()) }
+        check(mix[2 * aPeak] > 1000 && mix[2 * bPeak + 1] > 1000)
+        val renderedDeltaMs = (aPeak - bPeak) * 1000.0 / rate
+        check(abs(renderedDeltaMs) < 10.0) { "渲染后的重拍偏差 $renderedDeltaMs ms" }
+        println("${alignment.statusLine()} renderedDelta=${renderedDeltaMs}ms")
+    }
+
+    @Test
     fun keepsCoherent60HzWithinHalfADecibelThroughoutTheFade() {
         val amplitude = 0.35
         val pcm = mono(FloatArray(2 * rate) { i -> (amplitude * sin(2 * PI * 60 * i / rate)).toFloat() })

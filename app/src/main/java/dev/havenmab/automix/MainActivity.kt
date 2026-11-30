@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private data class Track(
         val uri: Uri,
         val features: MixPlanner.Track,
+        val beatsEp: String,
         val previewPcm: PreviewPcm? = null,
         val vocal: VocalModel.Result? = null
     )
@@ -177,7 +178,9 @@ class MainActivity : Activity() {
         val pcm = timing.measure(Stage.DECODE) { AudioDecoder.decode(this, uri, MixFeatures.SAMPLE_RATE, 2) }
         if (!isCurrent()) return null
         // 节拍模型沿用首声道，特征分析用双声道计算中置与侧向能量。
-        val res = timing.measure(Stage.BEATS) { model.analyze(FloatArray(pcm.frames) { pcm.samples[it * pcm.channels] }) }
+        val samples = pcm.samples
+        val channels = pcm.channels
+        val res = timing.measure(Stage.BEATS) { model.analyze(FloatArray(pcm.frames) { samples[it * channels] }) }
         if (!isCurrent()) return null
         val durationSec = pcm.seconds()
         val range = MixFeatures.analysisWindow(pcm.frames, tail)
@@ -204,7 +207,7 @@ class MainActivity : Activity() {
                 analysis.loudness, range.startSec, range.endSec
             )
         }
-        return Track(uri, features, vocalPcm, vocal)
+        return Track(uri, features, res.ep, vocalPcm, vocal)
     }
 
     private fun decodeVocalWindow(uri: Uri, range: MixFeatures.SampleWindow, tail: Boolean): PreviewPcm? {
@@ -238,8 +241,11 @@ class MainActivity : Activity() {
 
     private fun analysisSummary(a: Track, b: Track, timing: AnalysisTiming.Result, plan: MixPlan?): String =
         trackSummary("A", a.features) + "\n" + trackSummary("B", b.features) + "\n" + timing.statusLine() +
-            "\n" + windowStatus() + (if (plan == null) "\n节拍检测失败" else
+            "\n" + beatsSummary(a, b) + "\n" + windowStatus() + (if (plan == null) "\n节拍检测失败" else
             "\n" + vocalSummary(a, b) + "\n" + planSummary(plan) + "\n" + plan.reason)
+
+    private fun beatsSummary(a: Track, b: Track): String =
+        if (a.beatsEp == b.beatsEp) "beats ep=${a.beatsEp}" else "beats ep=A:${a.beatsEp}/B:${b.beatsEp}"
 
     private fun planSummary(plan: MixPlan): String {
         val vocalB = plan.vocalStartBSec?.let { String.format(Locale.ROOT, "%.2fs", it) } ?: "—"
@@ -279,13 +285,15 @@ class MainActivity : Activity() {
             handoff == null -> " · 已手动关闭低频交接"
             else -> " · 已手动开启低频交接"
         }
-        val vocalStatus = vocalSummary(ta, tb)
-        log.text = "渲染过渡…\n" + planSummary(plan) + "\n" + vocalStatus
+        val preview = Mixer.Preview(plan, tb.features.durationSec)
+        val alignment = preview.downbeatAlignment(ta.features.downbeats, tb.features.downbeats)
+        val status = listOf(planSummary(plan), alignment.statusLine(), beatsSummary(ta, tb), vocalSummary(ta, tb))
+            .joinToString("\n")
+        log.text = "渲染过渡…\n$status"
         io.execute {
             if (revision != playbackRevision) return@execute
             try {
                 val t0 = System.currentTimeMillis()
-                val preview = Mixer.Preview(plan, tb.features.durationSec)
                 val pcmA = renderPcm(ta, preview.aDecodeStartSec, preview.aDecodeDurationSec)
                 val pcmB = renderPcm(tb, preview.bDecodeStartSec, preview.bDecodeDurationSec)
                 if (revision != playbackRevision) return@execute
@@ -318,8 +326,7 @@ class MainActivity : Activity() {
                     track = at
                     try {
                         at.play()
-                        log.text = planSummary(plan) + "\n" + vocalStatus +
-                            String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
+                        log.text = status + String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
                         val playbackMs = mix.size * 500L / Mixer.SR
                         log.postDelayed({ if (track === at) stopPlayback() }, playbackMs + 200)
                     } catch (t: Throwable) {

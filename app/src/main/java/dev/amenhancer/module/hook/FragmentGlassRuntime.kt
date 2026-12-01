@@ -21,6 +21,8 @@ import java.util.IdentityHashMap
 internal object FragmentGlassRuntime {
     private val sessions = IdentityHashMap<Any, FragmentGlassSessionLifecycle>()
     private val firstDraws = IdentityHashMap<Any, FragmentGlassFirstDraw>()
+    private val startupFrames = IdentityHashMap<ViewGroup, FragmentGlassStartupFrame>()
+    private var submittedHomeFrame = false
     private var installation: HostSubscription? = null
     private var registered = false
     private var failedInstall = false
@@ -33,8 +35,23 @@ internal object FragmentGlassRuntime {
         try {
             installation = FragmentChromeFactory.install(activity.classLoader, build, object : FragmentPlayerSurfaceObserver {
                 override fun onPreparing(root: ViewGroup) {
-                    if (config.settings().phoneLiquidGlassEnabled) firstDraws.getOrPut(root) {
+                    if (submittedHomeFrame && config.settings().phoneLiquidGlassEnabled) firstDraws.getOrPut(root) {
                         FragmentGlassFirstDraw(root) { config.settings().phoneLiquidGlassEnabled }
+                    }
+                }
+                override fun scheduleBinding(root: ViewGroup, bind: Runnable) {
+                    if (submittedHomeFrame) {
+                        super.scheduleBinding(root, bind)
+                        return
+                    }
+                    startupFrames.getOrPut(root) {
+                        FragmentGlassStartupFrame(root) {
+                            startupFrames.remove(root)
+                            submittedHomeFrame = true
+                            runCatching {
+                                if (config.settings().phoneLiquidGlassEnabled) bind.run()
+                            }.onFailure { onFailure(root, it) }
+                        }
                     }
                 }
                 override fun onCreated(surface: FragmentPlayerSurfacePort) {
@@ -55,6 +72,7 @@ internal object FragmentGlassRuntime {
                     } catch (error: Throwable) { onFailure(identity, error) }
                 }
                 override fun onDestroyed(identity: Any) {
+                    (identity as? ViewGroup)?.let { startupFrames.remove(it)?.close() }
                     firstDraws.remove(identity)?.close()
                     sessions.remove(identity)?.close()
                 }
@@ -64,9 +82,9 @@ internal object FragmentGlassRuntime {
                     sessions[identity]?.observeContentTouch(event)
                 override fun onFailure(identity: Any?, error: Throwable) {
                     if (identity != null) {
-                        firstDraws.remove(identity)?.close()
-                        sessions.remove(identity)?.close()
+                        onDestroyed(identity)
                     } else {
+                        startupFrames.values.forEach { it.close() }; startupFrames.clear()
                         firstDraws.values.forEach { it.close() }; firstDraws.clear()
                         sessions.values.forEach { it.close() }; sessions.clear()
                     }
@@ -85,6 +103,8 @@ internal object FragmentGlassRuntime {
                     override fun onActivityStopped(activity: Activity) = Unit
                     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
                     override fun onActivityDestroyed(activity: Activity) {
+                        startupFrames.keys.toList().filter { this@FragmentGlassRuntime.activity(it.context) === activity }
+                            .forEach { startupFrames.remove(it)?.close() }
                         firstDraws.keys.toList().filter { identity ->
                             (identity as? View)?.let { this@FragmentGlassRuntime.activity(it.context) } === activity
                         }.forEach { firstDraws.remove(it)?.close() }

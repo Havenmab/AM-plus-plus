@@ -42,6 +42,8 @@ interface FragmentPlayerSurfacePort : PlayerSurfacePort, AutoCloseable {
 interface FragmentPlayerSurfaceObserver {
     /** Announced before the new view's first draw, including a surviving view's reattachment. */
     fun onPreparing(root: ViewGroup) = Unit
+    /** Schedules the binding for an attached view. Destroying the view cancels any deferred work. */
+    fun scheduleBinding(root: ViewGroup, bind: Runnable) { root.post(bind) }
     fun onCreated(surface: FragmentPlayerSurfacePort)
     fun onDestroyed(identity: Any)
     /**

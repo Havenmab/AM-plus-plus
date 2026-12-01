@@ -59,19 +59,28 @@ object FragmentChromeFactory {
             contract.playerOf.invoke(owner)?.let { player -> playerProgress[player]?.let(binding::slide) }
             observer.onCreated(binding)
         }
+        fun scheduleBinding(owner: Any, root: ViewGroup) {
+            observer.scheduleBinding(root, Runnable {
+                runCatching { bind(owner, root) }.onFailure { fail(owner, it, root) }
+            })
+        }
         fun prepare(owner: Any, root: ViewGroup) {
+            val wasBound = bindings.hasBinding(owner)
             val previous = bindings.prepare(owner, root)
             if (previous != null) {
                 watched.remove(previous)?.let(previous::removeOnAttachStateChangeListener)
                 callbacks.remove(owner)?.clear()
+                if (!wasBound) observer.onDestroyed(previous)
             }
             if (watched.containsKey(root)) return
             observer.onPreparing(root)
             val listener = object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     if (!bindings.current(owner, root)) return
-                    runCatching { observer.onPreparing(root) }.onFailure { fail(owner, it, root) }
-                    root.post { runCatching { bind(owner, root) }.onFailure { fail(owner, it, root) } }
+                    runCatching {
+                        observer.onPreparing(root)
+                        scheduleBinding(owner, root)
+                    }.onFailure { fail(owner, it, root) }
                 }
                 override fun onViewDetachedFromWindow(v: View) {
                     // Revoke the renderer and native leases together; retain root/actions for reattachment.
@@ -85,7 +94,7 @@ object FragmentChromeFactory {
             }
             watched[root] = listener
             root.addOnAttachStateChangeListener(listener)
-            if (root.isAttachedToWindow) root.post { runCatching { bind(owner, root) }.onFailure { fail(owner, it, root) } }
+            if (root.isAttachedToWindow) scheduleBinding(owner, root)
         }
         fun hook(method: java.lang.reflect.Method, callback: ModernMethodHook) {
             check(ModernXposedRuntime.hookMethod(method, callback, scope)) { "Fragment chrome hook failed: $method" }

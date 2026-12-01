@@ -80,6 +80,9 @@ fun PhoneGlassNavigation(
     if (tabs.size < 2) return
     val density = LocalDensity.current.density
     val search = tabs.last().takeIf { it.isSearch && tabs.size > 2 && collapseProgress != null }
+    val compactHome = if (search?.id == selectedId) {
+        tabs.firstOrNull { it.enabled && it.symbol == SfSymbol.HouseFilled }
+    } else null
     val latestProgress = rememberUpdatedState(collapseProgress)
     val progress = remember { derivedStateOf { latestProgress.value?.invoke() ?: 0f } }
     val showSearch by remember {
@@ -134,6 +137,7 @@ fun PhoneGlassNavigation(
                             onExpand = { onExpandRequest?.invoke() },
                             compactProgress = progress,
                             compactSize = compactSize,
+                            compactItem = nativeItems.firstOrNull { it.key == compactHome?.id },
                             backdrop = backdrop,
                             modifier = Modifier.fillMaxWidth().nativePhoneBarFrame(
                                 rowHeight = rowHeight,
@@ -147,7 +151,7 @@ fun PhoneGlassNavigation(
             } else {
                 // The published bar only has SF symbol slots and no individual disabled state.
                 PhoneNavigationMenu(
-                    tabs, selectedTab, backdrop, panelBlur, compact, onSelect, onExpandRequest,
+                    tabs, selectedTab, compactHome, backdrop, panelBlur, compact, onSelect, onExpandRequest,
                     Modifier.align(Alignment.TopStart).controlFrame(
                         readWidth = { controls.value.capsuleWidth }, readControls = { controls.value },
                     ),
@@ -237,6 +241,7 @@ private fun Modifier.controlFrame(
 private fun PhoneNavigationMenu(
     tabs: List<GlassTab>,
     selected: GlassTab,
+    compactHome: GlassTab?,
     backdrop: Backdrop,
     panelBlur: Dp,
     compact: Boolean,
@@ -254,8 +259,9 @@ private fun PhoneNavigationMenu(
     ) {
         val colors = LocalGlassColors.current
         if (compact) {
-            Box(Modifier.semantics { contentDescription = selected.title }) {
-                NavigationIcon(selected.icon, colors.accent)
+            val glyph = compactHome ?: selected
+            Box(Modifier.semantics { contentDescription = glyph.title }) {
+                NavigationIcon(glyph.icon, if (compactHome != null) colors.content else colors.accent)
             }
         } else {
             Row(Modifier.fillMaxSize().padding(horizontal = 4.dp).selectableGroup()) {

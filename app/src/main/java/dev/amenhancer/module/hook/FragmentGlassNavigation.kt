@@ -50,10 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -63,6 +59,7 @@ import dev.amenhancer.glass.GlassNavigation
 import dev.amenhancer.glass.GlassNavigationStyle
 import dev.amenhancer.glass.GlassSidebarIcon
 import dev.amenhancer.glass.GlassTab
+import dev.amenhancer.glass.glasmioNavigationMaterial
 
 /** One measured lens renderer for Fragment phone and tablet; the native drawer has no cell. */
 @Composable
@@ -83,7 +80,8 @@ internal fun FragmentGlassNavigation(
         var measuredWidth by remember { mutableIntStateOf(0) }
         var measuredHeight by remember { mutableIntStateOf(0) }
         val tabs = remember(snapshot.tabs, foreground) { snapshot.tabs.map { tab ->
-            GlassTab(tab.id, tab.label, tab.icon?.let(::copyNavigationIcon)?.apply { setTint(foreground.toArgb()) }, tab.enabled)
+            GlassTab(tab.id, tab.label, tab.icon?.let(::copyNavigationIcon)?.apply { setTint(foreground.toArgb()) },
+                tab.enabled, isSearch = tab.isSearch)
         } }
         val drawer = remember(foreground) { GlassSidebarIcon(foreground.toArgb()) }
         val drawn = rememberUpdatedState(onDrawn)
@@ -195,24 +193,13 @@ internal fun FragmentGlassNavigation(
                     scope.launch { press.snapTo(0f) }
                 }
             }
-            .drawBackdrop(backdrop, shape = { Capsule() }, effects = {
-                vibrancy(); blur(blurDp.dp.toPx())
-                val edge = minOf(24.dp.toPx(), size.minDimension * .375f)
-                lens(edge, edge)
-            }, onDrawSurface = { drawRect(material) }, layerBlock = {
-                val scale = 1f + 4.dp.toPx() / size.height * press.value
-                scaleX = scale; scaleY = scale
-            })
+            .glasmioNavigationMaterial(backdrop, Capsule(), material, blurDp.dp, 24.dp, press.value)
             .then(highlight.modifier))
         Box(Modifier.absoluteOffset(x = with(density) { (center.value - width.value / 2).toDp() }, y = 4.dp)
             .width(with(density) { width.value.coerceAtLeast(1f).toDp() })
             .height(with(density) { (panelHeight - 8.dp.toPx()).coerceAtLeast(1f).toDp() })
             .graphicsLayer { scaleX = 1f + .08f * press.value; scaleY = 1f + .08f * press.value }
-            .drawBackdrop(backdrop, shape = { Capsule() }, effects = {
-                vibrancy(); blur(blurDp.dp.toPx())
-                val edge = minOf(12.dp.toPx(), size.minDimension * .35f)
-                lens(edge, edge)
-            }, onDrawSurface = { drawRect(accent.copy(alpha = .14f)) }))
+            .glasmioNavigationMaterial(backdrop, Capsule(), accent.copy(alpha = .14f), blurDp.dp, 12.dp))
         Canvas(Modifier.fillMaxSize().drawWithContent {
             drawContent()
             if (geometryReady) drawn.value(snapshot.revision)

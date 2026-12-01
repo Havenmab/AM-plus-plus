@@ -11,24 +11,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.catalog.utils.InteractiveHighlight
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import com.kyant.shapes.Capsule
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.amenhancer.backdrop.VibrantBlur
+import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop as glasmioDrawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur as glasmioBlur
+import io.github.neoruaa.glasmio.glass.render.effects.lens as glasmioLens
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy as glasmioVibrancy
+import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -41,6 +44,7 @@ class NativeButtonInput {
 }
 
 /** Bottom-tabs panel material with LiquidButton motion; native content and touch ownership. */
+@Suppress("UNUSED_PARAMETER") // Glasmio owns clipping and does not expose the old expanded backing size.
 @Composable
 fun NativeLiquidButton(
     backdrop: Backdrop,
@@ -63,14 +67,21 @@ fun NativeLiquidButton(
     val highlight = remember(scope) { InteractiveHighlight(scope) }
     // Mini text reverts with the capsule; re-enabling the sampler re-applies the same choice.
     val sampling = onForegroundColor != null && expansion == 0f
-    val contrast = rememberGlassTextContrast(enabled = sampling)
+    val backdropLuminance = if (sampling) rememberBackdropLuminance() else null
+    var sampledForeground by remember(backdropLuminance) { mutableStateOf<Color?>(null) }
     val latestForegroundSink = rememberUpdatedState(onForegroundColor)
-    val sampledForeground = contrast?.foreground
-    LaunchedEffect(sampling, sampledForeground) { latestForegroundSink.value?.invoke(sampledForeground) }
-    val material = if (minLayerSize != IntSize.Zero) {
-        val radiusPx = with(LocalDensity.current) { panelBlur.toPx() }
-        remember(radiusPx) { VibrantBlur(radiusPx) }
-    } else null
+    LaunchedEffect(sampling, backdropLuminance?.value) {
+        val luminance = backdropLuminance?.value
+        sampledForeground = if (!sampling || luminance == null) null else {
+            val boundary = when (sampledForeground) {
+                Color.Black -> .16f
+                Color.White -> .20f
+                else -> .18f
+            }
+            if (luminance >= boundary) Color.Black else Color.White
+        }
+        latestForegroundSink.value?.invoke(sampledForeground)
+    }
     DisposableEffect(input, highlight) {
         input.receiver = { action, x, y ->
             when (action) {
@@ -81,24 +92,19 @@ fun NativeLiquidButton(
         }
         onDispose { input.receiver = null; transformContent(1f, 1f, 0f, 0f) }
     }
+    val glasmioBackdrop = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
     Box(
-        Modifier.fillMaxSize().drawBackdrop(
-            backdrop = backdrop,
-            minLayerSize = material?.paddedSize(minLayerSize) ?: IntSize.Zero,
-            clipCompositingStrategy = if (autoClip) androidx.compose.ui.graphics.CompositingStrategy.Auto
-                else androidx.compose.ui.graphics.CompositingStrategy.Offscreen,
+        Modifier.fillMaxSize().glasmioDrawBackdrop(
+            backdrop = glasmioBackdrop,
             shape = { if (expansion == 0f) capsuleShape else RoundedCornerShape(lerp(miniHeightDp / 2f, 24f, expansion).dp) },
             effects = {
-                if (material == null) {
-                    vibrancy()
-                    blur(panelBlur.toPx())
-                } else material.applyTo(this)
-                // Keep the capsule center outside refraction, including compact layouts.
+                glasmioVibrancy()
+                glasmioBlur(panelBlur.toPx())
                 val refraction = minOf(24f.dp.toPx(), size.minDimension * 0.375f)
-                lens(refraction, refraction)
+                glasmioLens(refraction, refraction)
             },
             onDrawSurface = { drawRect(containerColor) },
-            onSampleMaterial = if (sampling) contrast?.sampleMaterial else null,
+            luminanceState = backdropLuminance,
             layerBlock = {
                 val width = size.width
                 val height = size.height

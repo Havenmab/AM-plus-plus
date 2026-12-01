@@ -366,7 +366,8 @@ internal class FragmentTabletGlassSession(
             foreground = Color(state.foregroundColor)
             accent = Color(state.accentColor)
             tabs = snapshot.tabs.map { tab -> GlassTab(tab.id, tab.label,
-                tab.icon?.constantState?.newDrawable()?.mutate()?.apply { setTint(state.foregroundColor) }, tab.enabled) }
+                tab.icon?.constantState?.newDrawable()?.mutate()?.apply { setTint(state.foregroundColor) },
+                tab.enabled, isSearch = tab.isSearch) }
             drawerIcon = dev.amenhancer.glass.GlassSidebarIcon(state.foregroundColor)
         }
         selectedId = snapshot.selectedId ?: View.NO_ID

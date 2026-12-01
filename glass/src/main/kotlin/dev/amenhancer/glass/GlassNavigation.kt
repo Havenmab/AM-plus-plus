@@ -103,6 +103,47 @@ fun GlassNavigation(
     drawerIcon: Drawable? = null,
     drawerDescription: String = "",
     onDrawer: (() -> Unit)? = null,
+    collapseProgress: (() -> Float)? = null,
+    onExpandRequest: (() -> Unit)? = null,
+    collapseReboundScale: Float = 1f,
+    expandReboundScale: Float = 1f,
+    adaptiveForeground: Boolean = true,
+) {
+    GlasmioGlassNavigation(
+        tabs = tabs,
+        selectedId = selectedId,
+        accent = accent,
+        foreground = foreground,
+        backdrop = backdrop,
+        onSelect = onSelect,
+        panelHeight = panelHeight,
+        panelBlur = panelBlur,
+        style = style,
+        drawerDescription = drawerDescription,
+        onDrawer = onDrawer,
+        collapseProgress = collapseProgress,
+        onExpandRequest = onExpandRequest,
+        collapseReboundScale = collapseReboundScale,
+        expandReboundScale = expandReboundScale,
+        adaptiveForeground = adaptiveForeground,
+        drawerIcon = drawerIcon,
+    )
+}
+
+@Composable
+internal fun LegacyGlassNavigation(
+    tabs: List<GlassTab>,
+    selectedId: Int,
+    accent: Color,
+    foreground: Color,
+    backdrop: Backdrop,
+    onSelect: (Int) -> Int,
+    panelHeight: Dp = GlassPolicy.NAV_HEIGHT_DP.dp,
+    panelBlur: Dp = GlassPolicy.PANEL_BLUR_DP.dp,
+    style: GlassNavigationStyle = GlassNavigationStyle.Stacked,
+    drawerIcon: Drawable? = null,
+    drawerDescription: String = "",
+    onDrawer: (() -> Unit)? = null,
     /**
      * AM++ scroll collapse: 0 = one capsule with every tab, 1 = withdrawn capsule + detached
      * search. **Null means this host does not support the collapse at all**, so the search tab is

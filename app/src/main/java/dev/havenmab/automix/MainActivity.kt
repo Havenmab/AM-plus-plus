@@ -7,11 +7,15 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import dev.havenmab.automix.AnalysisTiming.Stage
 import java.util.Locale
@@ -45,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var btnPlay: Button
     private lateinit var tempoSyncBox: CheckBox
     private lateinit var bassBox: CheckBox
+    private lateinit var transitionPicker: Spinner
     private val io = Executors.newSingleThreadExecutor()
     private val vocalModel = lazy(LazyThreadSafetyMode.NONE) { VocalModel.open { assets.open(VocalModel.ASSET_NAME) } }
     private var track: AudioTrack? = null
@@ -75,12 +80,17 @@ class MainActivity : Activity() {
             text = "低频交接（A 收低频 / B 放低频）"
             isChecked = false
         }
+        transitionPicker = Spinner(this).apply {
+            contentDescription = "切换类型"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, listOf("自动选型", "顺序播放（NO_MIX）"))
+                .apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        }
         val analyze = Button(this).apply { text = "分析（节拍与混音规划）" }
         val play = Button(this).apply { text = "试听过渡"; isEnabled = false }
         val stop = Button(this).apply { text = "停止" }
         btnPlay = play
 
-        listOf(title, log, row1, tempoSyncBox, bassBox, analyze, play, stop).forEach {
+        listOf(title, log, row1, tempoSyncBox, transitionPicker, bassBox, analyze, play, stop).forEach {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -89,11 +99,16 @@ class MainActivity : Activity() {
         analyze.setOnClickListener { analyzeAll() }
         play.setOnClickListener { playTransition() }
         stop.setOnClickListener { stopPlayback() }
-        tempoSyncBox.setOnCheckedChangeListener { _, _ ->
-            val current = transition ?: return@setOnCheckedChangeListener
+        fun replan() {
+            val current = transition ?: return
             stopPlayback()
             val plan = setTransition(current.a, current.b, current.timing)
             log.text = analysisSummary(current.a, current.b, current.timing, plan)
+        }
+        tempoSyncBox.setOnCheckedChangeListener { _, _ -> replan() }
+        transitionPicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = replan()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
     }
 
@@ -232,11 +247,13 @@ class MainActivity : Activity() {
     }
 
     private fun setTransition(a: Track, b: Track, timing: AnalysisTiming.Result): MixPlan {
-        val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked, previousMode = previousMode)
+        val manual = TransitionType.NO_MIX.takeIf { transitionPicker.selectedItemPosition == 1 }
+        val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked, previousMode = previousMode,
+            manualType = manual)
         if (plan.transitionMode != TransitionMode.CROSSFADE) previousMode = plan.transitionMode
         transition = Transition(a, b, plan, timing)
-        bassBox.isEnabled = plan.harmonicOverlap == HarmonicOverlap.FULL
-        bassBox.isChecked = plan.harmonicOverlap != HarmonicOverlap.FILTERED && plan.bassHandoffAt != null
+        bassBox.isEnabled = plan.transitionType == TransitionType.CROSSFADE && plan.harmonicOverlap == HarmonicOverlap.FULL
+        bassBox.isChecked = plan.bassHandoffAt != null
         btnPlay.text = "试听过渡"
         btnPlay.isEnabled = true
         return plan
@@ -264,9 +281,9 @@ class MainActivity : Activity() {
         val vocalB = plan.vocalStartBSec?.let { String.format(Locale.ROOT, "%.2fs", it) } ?: "—"
         return String.format(
             Locale.ROOT,
-            "A 开始淡出 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
-                "plan: %s start=%.2fs dur=%.2fs bars=%d vocalB=%s · %s · B 增益 %+.1f dB",
-            plan.bSourceStartSec, plan.tempoRatio, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
+            "A 交接 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
+                "plan: %s/%s start=%.2fs dur=%.2fs bars=%d vocalB=%s · %s · B 增益 %+.1f dB",
+            plan.bSourceStartSec, plan.tempoRatio, plan.transitionType.name, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
             plan.transitionBars, vocalB, plan.harmonicOverlap.name, plan.bGainDb
         )
     }

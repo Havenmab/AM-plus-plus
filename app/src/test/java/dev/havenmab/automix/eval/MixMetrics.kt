@@ -52,6 +52,7 @@ internal object MixMetrics {
 
     // 两轨的合成标记分别放在左、右声道。真值只用于限定搜索窗，读数来自 PCM 的峰值位置。
     fun alignError(rendered: ShortArray, aDownbeats: FloatArray, bDownbeats: FloatArray, plan: MixPlan): List<Double?> {
+        if (plan.transitionType.sequential) return List(ALIGN_COUNT) { null }
         val speed = speedA(plan)
         val leadFrames = (minOf(2.0, plan.transitionStartSec / speed) * RATE).toInt()
         fun projected(times: FloatArray, start: Double, rate: Double): List<Double> = times
@@ -85,6 +86,7 @@ internal object MixMetrics {
     }
 
     fun vocalOverlapSeconds(aSpans: List<TimeSpan>, bSpans: List<TimeSpan>, plan: MixPlan): Double {
+        if (plan.transitionType.sequential) return 0.0
         fun onOutput(spans: List<TimeSpan>, start: Double, speed: Double): List<TimeSpan> {
             val clipped = spans.mapNotNull { span ->
                 val from = maxOf(0.0, (span.startSec - start) / speed)

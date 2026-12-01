@@ -3,6 +3,7 @@ package dev.havenmab.automix
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -18,18 +19,25 @@ object Mixer {
     private const val FILTERED_OVERLAP_HZ = 3200.0
 
     internal class Preview(val plan: MixPlan, bDurationSec: Double) {
-        private val speed = aSpeed(plan.tempoRatio, plan.stretchTarget, plan.transitionMode)
-        private val leadInFrames = (minOf(2.0, plan.transitionStartSec / speed) * SR).toInt()
+        private val speed = if (plan.transitionType.sequential) 1.0 else
+            aSpeed(plan.tempoRatio, plan.stretchTarget, plan.transitionMode)
+        private val leadInFrames = (minOf(
+            if (plan.transitionType == TransitionType.ECHO_OUT) maxOf(2.0, plan.typeParams.echoBeatSec) else 2.0,
+            plan.transitionStartSec / speed
+        ) * SR).toInt()
         private val leadIn = leadInFrames.toDouble() / SR
         private val aLeadStart = (plan.transitionStartSec - leadIn * speed).coerceAtLeast(0.0)
         private val fadeSec = plan.transitionDurationSec
-        private val tailSec = (bDurationSec - plan.bSourceStartSec - fadeSec).coerceIn(0.0, 1.0)
+        private val overlapSec = if (plan.transitionType.sequential) 0.0 else fadeSec
+        private val tailSec = (bDurationSec - plan.bSourceStartSec - overlapSec).coerceIn(0.0, 1.0)
+        val bOutputStartSec = leadIn +
+            if (plan.transitionType == TransitionType.ECHO_OUT) plan.typeParams.echoTailFrames.toDouble() / SR else 0.0
 
         // A 用源时间取解码窗口，Mixer 只在映射到拉伸后的 PCM 时除以速率。
         val aDecodeStartSec = (aLeadStart - 0.15).coerceAtLeast(0.0)
-        val aDecodeDurationSec = plan.transitionStartSec - aDecodeStartSec + fadeSec * speed + 0.15
+        val aDecodeDurationSec = plan.transitionStartSec - aDecodeStartSec + overlapSec * speed + 0.15
         val bDecodeStartSec = plan.bSourceStartSec
-        val bDecodeDurationSec = fadeSec + tailSec
+        val bDecodeDurationSec = overlapSec + tailSec
         val bRequestedFrames = (bDecodeDurationSec * SR).roundToInt()
 
         fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double? = plan.bassHandoffAt): ShortArray =
@@ -40,13 +48,13 @@ object Mixer {
                 bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget,
                 transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null,
                 bGainDb = plan.bGainDb, preMixLufs = plan.preMixLufs,
-                harmonicOverlap = plan.harmonicOverlap
+                harmonicOverlap = plan.harmonicOverlap, transitionType = plan.transitionType, typeParams = plan.typeParams
             )
 
         fun downbeatAlignment(aDownbeats: FloatArray, bDownbeats: FloatArray): DownbeatAlignment {
             // 从各自的源起点向后找重拍，再把延迟换算到同一试听时间轴。
-            val aDown = downbeatsFrom(aDownbeats, plan.transitionStartSec, fadeSec * speed)
-            val bDown = downbeatsFrom(bDownbeats, plan.bSourceStartSec, fadeSec)
+            val aDown = downbeatsFrom(aDownbeats, plan.transitionStartSec, overlapSec * speed)
+            val bDown = downbeatsFrom(bDownbeats, plan.bSourceStartSec, overlapSec)
             val pairs = List(ALIGNMENT_DOWNBEATS) { index ->
                 DownbeatPair(aDown.getOrNull(index)?.let { leadIn + it / speed },
                     bDown.getOrNull(index)?.let { leadIn + it })
@@ -99,23 +107,35 @@ object Mixer {
         splitBass: Boolean = bassHandoffAt != null || transitionMode == TransitionMode.BRIDGE,
         bGainDb: Double = 0.0,
         preMixLufs: Double = Double.NEGATIVE_INFINITY,
-        harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL
+        harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL,
+        transitionType: TransitionType = if (transitionMode == TransitionMode.BRIDGE) TransitionType.BRIDGE else TransitionType.CROSSFADE,
+        typeParams: TransitionTypeParams = TransitionTypeParams()
     ): ShortArray {
-        val speed = aSpeed(tempoRatio, stretchTarget, transitionMode)
+        val sequential = transitionType.sequential
+        val speed = if (sequential) 1.0 else aSpeed(tempoRatio, stretchTarget, transitionMode)
+        val aAudio = Wsola.stretch(a, 1.0 / speed)
+        var aPhase = (aStartSec + alignOffsetSec).coerceAtLeast(0.0) * SR / speed
         var bFrame = ((bSourceStartSec - bPcmStartSec) * SR).roundToInt()
-        val leadInFrames = (leadInSec * SR).roundToInt()
-        val requestedBFrames = ((transSec + tailSec) * SR).roundToInt()
+        val requestedLead = (leadInSec * SR).roundToInt()
+        // A 解码提前结束时，顺序播放直接从最后一个有效帧接到 B。
+        val leadInFrames = if (transitionType == TransitionType.NO_MIX) {
+            minOf(requestedLead, ceil(aAudio.frames - aPhase).toInt().coerceAtLeast(0))
+        } else requestedLead
+        val echo = if (transitionType == TransitionType.ECHO_OUT) EchoTail(typeParams) else null
+        val bStartFrame = leadInFrames + (echo?.tailFrames ?: 0)
+        val requestedBFrames = (((if (sequential) 0.0 else transSec) + tailSec) * SR).roundToInt()
         require(requestedBFrames == 0 || bFrame in 0 until b.frames) { "B 的解码窗口不含计划起点" }
         // B 只从淡入点开始读。解码在曲尾结束时，按实有采样结束试听。
         val bFrames = if (requestedBFrames > 0) minOf(requestedBFrames, b.frames - bFrame) else 0
-        val outFrames = leadInFrames + bFrames
+        val outFrames = bStartFrame + bFrames
         val fadeFrames = minOf(transSec * SR, bFrames.toDouble())
         val out = ShortArray(outFrames * 2)
-        val aAudio = Wsola.stretch(a, 1.0 / speed)
-        var aPhase = (aStartSec + alignOffsetSec).coerceAtLeast(0.0) * SR / speed
-        val bridge = transitionMode == TransitionMode.BRIDGE
-        val filtered = harmonicOverlap == HarmonicOverlap.FILTERED
-        val useBassCrossover = !filtered && (splitBass || harmonicOverlap == HarmonicOverlap.BASS_HANDOFF)
+        val bridge = transitionType == TransitionType.BRIDGE
+        val sweep = if (transitionType == TransitionType.FILTER_SWEEP && fadeFrames > 0.0) FilterSweep(typeParams) else null
+        // 原速桥接也遵守远调性的滤波交接，扫频型使用独立的滤波器。
+        val filtered = (transitionType == TransitionType.CROSSFADE || bridge) && harmonicOverlap == HarmonicOverlap.FILTERED
+        val useBassCrossover = !sequential && transitionType != TransitionType.FILTER_SWEEP && !filtered &&
+            (splitBass || transitionType == TransitionType.BASS_SWAP || harmonicOverlap == HarmonicOverlap.BASS_HANDOFF)
         val filterRamp = if (filtered) minOf(FILTER_RAMP_SEC * SR, fadeFrames / 4.0) else 0.0
         val requestedHandoff = (bassHandoffAt ?: 0.5).coerceIn(0.0, 1.0) * fadeFrames
         val handoffFrame = if (filterRamp > 0.0) {
@@ -136,6 +156,7 @@ object Mixer {
         val bGain = amplitudeGain(bGainDb)
         val loudness = if (preMixLufs.isFinite()) LoudnessControl(SR, preMixLufs) else null
         val limiter = LookAheadLimiter(SR)
+        val cutRamp = (typeParams.cutFadeMs * SR / 1000.0).roundToInt().coerceAtLeast(2)
         var written = 0
 
         fun writeLimited(left: Double, right: Double) {
@@ -157,7 +178,7 @@ object Mixer {
 
             var bL = 0.0
             var bR = 0.0
-            if (fadeFrame >= 0) {
+            if (i >= bStartFrame) {
                 val index = bFrame * b.channels
                 bL = b.samples[index] * bGain
                 bR = b.samples[index + minOf(1, b.channels - 1)] * bGain
@@ -167,6 +188,24 @@ object Mixer {
             val left: Double
             val right: Double
             when {
+                sequential -> {
+                    val dryGain = when {
+                        fadeFrame >= 0 -> 0.0
+                        transitionType == TransitionType.NO_MIX -> 1.0
+                        // 每侧使用独立的斜坡，切点前后的两个采样各自保留极小的增益。
+                        else -> smoothFadeProgress(-fadeFrame, 0.0, cutRamp.toDouble())
+                    }
+                    val inGain = if (transitionType == TransitionType.NO_MIX) 1.0 else
+                        smoothFadeProgress(i - bStartFrame + 1, 0.0, cutRamp.toDouble())
+                    echo?.process(fadeFrame, aL, aR, cutRamp)
+                    left = aL * dryGain + bL * inGain + (echo?.left ?: 0.0)
+                    right = aR * dryGain + bR * inGain + (echo?.right ?: 0.0)
+                }
+                sweep != null -> {
+                    sweep.progress((fadeFrame / fadeFrames).coerceIn(0.0, 1.0))
+                    left = sweep.mix(0, aL, bL, gainA, gainB)
+                    right = sweep.mix(1, aR, bR, gainA, gainB)
+                }
                 filteredBands != null -> {
                     // A 的中低频先退出，B 的随后恢复。重叠部分只通过高通。
                     val dryA = 1.0 - smoothFadeProgress(fadeFrame, handoffFrame - filterRamp, handoffFrame)

@@ -47,8 +47,8 @@ class MixPlannerTest {
     fun handlesUnavoidableVocals() {
         val a = track(vocals = { true }, key = cMajor)
         val plan = MixPlanner.plan(a, a)
-        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.5 && plan.curve == MixCurve.LINEAR) { plan }
-        check("人声" in plan.reason)
+        check(plan.transitionType == TransitionType.HARD_CUT && plan.transitionBars == 0 && plan.transitionDurationSec == 0.0) { plan }
+        check(plan.vocalStartBSec == 0.0 && "人声" in plan.reason)
     }
 
     @Test
@@ -56,27 +56,32 @@ class MixPlannerTest {
         val a = track(key = cMajor)
         val adjacent = MixPlanner.plan(a, track(key = MixFeatures.Key(7, true)))
         check(adjacent.transitionBars == 32 && adjacent.harmonicOverlap == HarmonicOverlap.FULL) { adjacent }
-        check(adjacent.bassHandoffAt == null)
+        check(adjacent.transitionType == TransitionType.CROSSFADE && adjacent.bassHandoffAt == null)
         check(MixPlanner.plan(a, track(key = MixFeatures.Key(9, false))).transitionBars == 32)
         check(MixPlanner.plan(a, track()).transitionBars == 16)
         val intermediate = MixPlanner.plan(a, track(key = MixFeatures.Key(2, true)))
         check(intermediate.transitionBars == 8 && intermediate.harmonicOverlap == HarmonicOverlap.BASS_HANDOFF) { intermediate }
-        check(intermediate.bassHandoffAt != null)
+        check(intermediate.transitionType == TransitionType.BASS_SWAP && intermediate.bassHandoffAt != null)
         val distant = MixPlanner.plan(a, track(key = MixFeatures.Key(6, true)))
-        check(distant.transitionBars == 4 && distant.harmonicOverlap == HarmonicOverlap.FILTERED) { distant }
+        check(distant.transitionBars == 4 && distant.harmonicOverlap == HarmonicOverlap.FILTERED &&
+            distant.transitionType == TransitionType.FILTER_SWEEP) { distant }
     }
 
     @Test
     fun bridgesTenPercentTempoGapsAtOriginalSpeed() {
         val a = track(bpm = 120.0)
-        for (b in listOf(track(bpm = 132.0), track(bpm = 108.0))) {
-            val plan = MixPlanner.plan(a, b)
-            check(plan.transitionMode == TransitionMode.BRIDGE && plan.transitionBars in setOf(2, 4)) { plan }
-            check(plan.tempoRatio == 1.0 && plan.stretchTarget == StretchTarget.NONE) { plan }
-            val elapsed = checkNotNull(plan.bassHandoffAt) * plan.transitionDurationSec
-            check(a.downbeats.any { abs(it - (plan.transitionStartSec + elapsed)) < 1e-8 }) { plan }
-            check(b.downbeats.any { abs(it - (plan.bSourceStartSec + elapsed)) < 1e-8 }) { plan }
-            check("原速桥接" in plan.reason && "瞬时换手" in plan.reason) { plan }
+        for (bpm in listOf(132.0, 108.0)) {
+            val b = track(bpm = bpm)
+            for (matchTempo in listOf(true, false)) {
+                val plan = MixPlanner.plan(a, b, matchTempo = matchTempo)
+                check(plan.transitionType == TransitionType.BRIDGE && plan.transitionMode == TransitionMode.BRIDGE &&
+                    plan.transitionBars in 1..4) { plan }
+                check(plan.tempoRatio == 1.0 && plan.stretchTarget == StretchTarget.NONE) { plan }
+                val elapsed = checkNotNull(plan.bassHandoffAt) * plan.transitionDurationSec
+                check(a.downbeats.any { abs(it - (plan.transitionStartSec + elapsed)) < 1e-8 }) { plan }
+                check(b.downbeats.any { abs(it - (plan.bSourceStartSec + elapsed)) < 1e-8 }) { plan }
+                check("原速桥接" in plan.reason && "瞬时换手" in plan.reason) { plan }
+            }
         }
     }
 
@@ -130,7 +135,8 @@ class MixPlannerTest {
                 .copy(analyzedToSec = 60.0)
             val plan = MixPlanner.plan(a, b)
             check(plan.transitionBars == expected && plan.transitionStartSec >= 120.0) { plan }
-            check(plan.transitionDurationSec == if (expected == 0) 0.5 else expected * 2.0) { plan }
+            check(plan.transitionDurationSec == expected * 2.0) { plan }
+            if (expected == 0) check(plan.transitionType == TransitionType.HARD_CUT)
             check(plan.bSourceStartSec + plan.transitionDurationSec <= 60.0) { plan }
             if (vocalStart > 0) check(plan.bSourceStartSec + plan.transitionDurationSec <= vocalStart - 0.15)
         }
@@ -211,7 +217,8 @@ class MixPlannerTest {
         check(unknown.transitionBars == 6 && unknown.transitionDurationSec == 12.0) { unknown }
 
         val noIntro = MixPlanner.plan(a, b.copy(structure = StructureAnalysis.Result(firstDropSec = 0.0)))
-        check(noIntro.transitionBars == 0 && noIntro.transitionDurationSec == 0.5) { noIntro }
+        check(noIntro.transitionType == TransitionType.HARD_CUT &&
+            noIntro.transitionBars == 0 && noIntro.transitionDurationSec == 0.0) { noIntro }
 
         val noOutro = MixPlanner.plan(a.copy(structure = StructureAnalysis.Result(outroStartSec = 64.0)),
             b.copy(structure = StructureAnalysis.Result(introEndSec = 0.3)))
@@ -261,13 +268,13 @@ class MixPlannerTest {
     }
 
     @Test
-    fun crossfadesAboveTwentyFivePercentAndBridgesAtTheLimit() {
+    fun sweepsAboveTwentyFivePercentAndBridgesAtTheLimit() {
         val a = track(bpm = 120.0)
         for (bpm in listOf(160.0, 80.0)) {
             val plan = MixPlanner.plan(a, track(bpm = bpm))
             check(plan.transitionMode == TransitionMode.CROSSFADE && plan.tempoRatio == 1.0) { plan }
             check(plan.stretchTarget == StretchTarget.NONE && plan.bassHandoffAt == null) { plan }
-            check("原速短交叉" in plan.reason) { plan }
+            check(plan.transitionType == TransitionType.FILTER_SWEEP && "双侧扫频" in plan.reason) { plan }
         }
         check(MixPlanner.plan(a, track(bpm = 150.0)).transitionMode == TransitionMode.BRIDGE)
         check(MixPlanner.plan(a, track(bpm = 90.0)).transitionMode == TransitionMode.BRIDGE)
@@ -313,13 +320,13 @@ class MixPlannerTest {
     }
 
     @Test
-    fun usesAPartialBarWhenItFitsBeforeVocals() {
+    fun echoesOutWhenOnlyAPartialBarFitsBeforeVocals() {
         val a = track()
         val b = track().copy(bars = listOf(MixFeatures.Bar(0.75, 4.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 0 && plan.bSourceStartSec == 0.0) { plan }
-        check(abs(plan.transitionDurationSec - 0.60) < 1e-9 && "保留人声前余量" in plan.reason) { plan }
+        check(plan.transitionType == TransitionType.ECHO_OUT && plan.transitionBars == 0 && plan.bSourceStartSec == 0.0) { plan }
+        check(plan.bStartSec > plan.transitionStartSec && plan.bSourceStartSec <= checkNotNull(plan.vocalStartBSec) - 0.15) { plan }
     }
 
     @Test
@@ -337,7 +344,8 @@ class MixPlannerTest {
         val a = track(duration = 20.0).withAudio(0.0, 20.0)
         val b = track(duration = 20.0, vocals = { it >= 4 }).withAudio(6.0, 20.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 0 && abs(plan.bSourceStartSec + plan.transitionDurationSec - 7.85) < 1e-9) { plan }
+        check(plan.transitionType == TransitionType.ECHO_OUT && plan.transitionBars == 0 &&
+            plan.bStartSec > plan.transitionStartSec && plan.bSourceStartSec <= 7.85) { plan }
         check(abs(plan.bSourceStartSec - 6.0) <= 0.05 && plan.bRmsDb > -45.0) { plan }
         check(plan.vocalStartBSec == 8.0 && "避开 B 的静音开头" in plan.reason) { plan }
     }
@@ -353,13 +361,13 @@ class MixPlannerTest {
     }
 
     @Test
-    fun usesAShortHandoffWhenTheVocalMarginLeavesNoRoom() {
+    fun usesAHardCutWhenTheVocalMarginLeavesNoRoom() {
         val a = track()
         val b = track().copy(bars = listOf(MixFeatures.Bar(0.1, 64.0, 0.3, 0.0, 0.8, 0.1)))
             .withAudio(0.0, 64.0)
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.5) { plan }
-        check(plan.vocalStartBSec == 0.1 && "放宽人声限制" in plan.reason) { plan }
+        check(plan.transitionType == TransitionType.HARD_CUT && plan.transitionBars == 0 && plan.transitionDurationSec == 0.0) { plan }
+        check(plan.vocalStartBSec == 0.1 && plan.bSourceStartSec < 0.1 && "前奏不足一拍" in plan.reason) { plan }
     }
 
     @Test
@@ -391,10 +399,9 @@ class MixPlannerTest {
         val a = track(duration = 1.3, bpm = 140.0).copy(downbeats = floatArrayOf(0.9f))
         val b = track(duration = 0.8).copy(downbeats = floatArrayOf(-1f, 0.7f, 0.8f, 9f, Float.NaN))
         val plan = MixPlanner.plan(a, b)
-        check(plan.transitionBars == 0 && plan.transitionDurationSec == 0.8) { plan }
-        check(plan.transitionStartSec + plan.transitionDurationSec * plan.tempoRatio <= a.durationSec + 1e-9)
+        check(plan.transitionType == TransitionType.ECHO_OUT && plan.transitionBars == 0) { plan }
+        check(plan.transitionStartSec <= a.durationSec && plan.bStartSec > plan.transitionStartSec)
         check(plan.bSourceStartSec >= 0.0 && plan.bSourceStartSec < b.durationSec)
-        check(plan.bSourceStartSec + plan.transitionDurationSec <= b.durationSec + 1e-9)
         check(runCatching { MixPlanner.plan(a, b.copy(durationSec = 0.0)) }.exceptionOrNull() is IllegalArgumentException)
     }
 
@@ -416,16 +423,17 @@ class MixPlannerTest {
 
     @Test
     fun placesBassHandoffOnBarlineNearestTheFadeMidpoint() {
-        val a = track()
-        val b = track(bass = 0.6).copy(firstAudibleSec = 0.75)
+        val a = track(key = cMajor, bass = 0.6)
+        val b = track(key = cMajor).copy(firstAudibleSec = 0.75)
         val plan = MixPlanner.plan(a, b)
+        check(plan.transitionType == TransitionType.BASS_SWAP) { plan }
         val handoff = checkNotNull(plan.bassHandoffAt)
         val midpoint = plan.bSourceStartSec + plan.transitionDurationSec / 2
         val closest = b.downbeats.minBy { abs(it - midpoint) }
         check(abs(handoff - 0.5) > 1e-3) { plan }
         check(abs(plan.bSourceStartSec + handoff * plan.transitionDurationSec - closest) < 1e-9) { plan }
         check(plan.curve == MixCurve.EQUAL_POWER)
-        val louder = MixPlanner.plan(a, track(rms = { 0.3 }))
+        val louder = MixPlanner.plan(a, track(key = cMajor, rms = { 0.3 }))
         check(louder.bassHandoffAt == 0.5 && louder.curve == MixCurve.LINEAR)
     }
 

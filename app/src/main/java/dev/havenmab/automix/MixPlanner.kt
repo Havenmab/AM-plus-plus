@@ -11,7 +11,7 @@ enum class StretchTarget { A_ONLY, NONE }
 
 enum class TransitionMode { STRETCH, BRIDGE, CROSSFADE }
 
-/** 变速比为 A 每输出一秒所消耗的源音频秒数。 */
+/** 变速比为 A 每输出一秒所消耗的源音频秒数。顺序过渡的起点为 A 的干声切点。 */
 data class MixPlan(
     // A 源时间上的实际过渡起点，已经计入对齐偏移。
     val transitionStartSec: Double,
@@ -32,10 +32,13 @@ data class MixPlan(
     val transitionMode: TransitionMode = if (stretchTarget == StretchTarget.A_ONLY) TransitionMode.STRETCH else TransitionMode.CROSSFADE,
     val bGainDb: Double = 0.0,
     val preMixLufs: Double = Double.NEGATIVE_INFINITY,
-    val harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL
+    val harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL,
+    val transitionType: TransitionType = if (transitionMode == TransitionMode.BRIDGE) TransitionType.BRIDGE else TransitionType.CROSSFADE,
+    val typeParams: TransitionTypeParams = TransitionTypeParams()
 ) {
-    // B 在过渡起点进入。这个位置与 A 共用时间轴。
-    val bStartSec: Double get() = transitionStartSec
+    // 回声换手时 B 等回声衰减后再进入。这个位置与 A 共用输出时间轴。
+    val bStartSec: Double get() = transitionStartSec +
+        (if (transitionType == TransitionType.ECHO_OUT) typeParams.echoTailFrames.toDouble() / Mixer.SR else 0.0)
 }
 
 object MixPlanner {
@@ -93,7 +96,8 @@ object MixPlanner {
 
     fun plan(
         a: Track, b: Track, matchTempo: Boolean = true,
-        previousMode: TransitionMode = TransitionMode.STRETCH
+        previousMode: TransitionMode = TransitionMode.STRETCH,
+        manualType: TransitionType? = null
     ): MixPlan {
         require(a.durationSec.isFinite() && a.durationSec > 0.0) { "A 没有可用音频" }
         require(b.durationSec.isFinite() && b.durationSec > 0.0) { "B 没有可用音频" }
@@ -105,10 +109,11 @@ object MixPlanner {
         val tempoDifference = abs(rawRatio - 1.0)
         val largeGap = tempoDifference > BRIDGE_LIMIT + 1e-9
         val inHysteresis = tempoDifference >= EXIT_BRIDGE - 1e-9 && tempoDifference <= ENTER_BRIDGE + 1e-9
+        val preferBridge = !largeGap && (tempoDifference > ENTER_BRIDGE + 1e-9 ||
+            (inHysteresis && previousMode == TransitionMode.BRIDGE))
         val mode = when {
             !matchTempo || largeGap -> TransitionMode.CROSSFADE
-            tempoDifference > ENTER_BRIDGE + 1e-9 -> TransitionMode.BRIDGE
-            inHysteresis && previousMode == TransitionMode.BRIDGE -> TransitionMode.BRIDGE
+            preferBridge -> TransitionMode.BRIDGE
             else -> TransitionMode.STRETCH
         }
         val ratio = if (mode == TransitionMode.STRETCH) rawRatio else 1.0
@@ -116,15 +121,15 @@ object MixPlanner {
         val harmony = HarmonicPolicy.between(a.key, b.key)
         val tempoBars = when {
             largeGap -> 2
-            mode == TransitionMode.BRIDGE -> 4
-            tempoDifference > 0.15 + 1e-9 -> 4
-            tempoDifference > 0.10 + 1e-9 -> 8
+            preferBridge -> 4
             tempoDifference < 0.05 -> 32
             else -> 16
         }
 
-        val lastAVocalEnd = vocalSpans(a).lastOrNull()?.end
-        val vocalStartB = vocalSpans(b).firstOrNull()?.start
+        val vocalsA = vocalSpans(a)
+        val vocalsB = vocalSpans(b)
+        val lastAVocalEnd = vocalsA.lastOrNull()?.end
+        val vocalStartB = vocalsB.firstOrNull()?.start
         val aRms = RmsProfile(a, aBeat)
         val bRms = RmsProfile(b, bBeat)
         val firstSource = b.firstAudibleSec.takeIf { it >= b.analyzedFromSec && it < b.analyzedToSec } ?: b.analyzedFromSec
@@ -159,7 +164,7 @@ object MixPlanner {
 
         fun placeA(bStart: Double, bars: Int, seconds: Double, spans: List<Span>): Selection? {
             if (!bRms.isAudible(bStart, seconds)) return null
-            val bridge = if (mode == TransitionMode.BRIDGE) bridgeAlignment(aGrid, bGrid, bStart, seconds) else null
+            val bridge = if (preferBridge) bridgeAlignment(aGrid, bGrid, bStart, seconds) else null
             val alignment = bridge ?: alignment(aGrid, bGrid, bStart, seconds, ratio, mode == TransitionMode.STRETCH)
             val sourceSeconds = seconds * ratio
             val positions = buildList {
@@ -254,8 +259,25 @@ object MixPlanner {
             val loud = maxOf(aWindowRms, bWindowRms)
             loud >= 0.015 && loud >= minOf(aWindowRms, bWindowRms) * 1.8
         }
-        val needsAnchor = mode == TransitionMode.BRIDGE || harmony.requiresBassHandoff ||
-            harmony.overlap == HarmonicOverlap.FILTERED || (harmony.distance == null && !largeGap)
+        fun bassRatio(track: Track, from: Double, to: Double): Double = track.bars
+            .filter { it.startSec < to && it.endSec > from }.map { it.bassRatio }.average().takeIf { it.isFinite() } ?: 0.0
+        val vocalsConflict = vocalsA.any { av ->
+            vocalsB.any { bv ->
+                maxOf(0.0, (av.start - chosen.start) / ratio, bv.start - bSourceStart) <
+                    minOf(chosen.seconds, (av.end - chosen.start) / ratio, bv.end - bSourceStart)
+            }
+        }
+        val choice = TransitionScorer.select(
+            TransitionScorer.Features(
+                tempoDifference, harmony.distance, vocalsConflict,
+                maxOf(bassRatio(a, chosen.start, aEnd), bassRatio(b, bSourceStart, bEnd)),
+                introSpans.maxOfOrNull { it.seconds } ?: 0.0, bBeat, bBar,
+                TransitionScorer.beatResidual(bGrid.beats.filter { it in firstSoundB..firstSoundB + 8 * bBar }, bBeat),
+                preferBridge = preferBridge
+            ),
+            manualType
+        )
+        val needsAnchor = choice.type == TransitionType.BRIDGE || choice.type == TransitionType.BASS_SWAP
         val handoff = if (needsAnchor && chosen.seconds > 0.0) {
             // 优先用 B 的小节线。缺少小节线时，依次尝试节拍与过渡中点。
             val elapsed = nearestOffset(bGrid.bars, bSourceStart, chosen.seconds)
@@ -269,12 +291,10 @@ object MixPlanner {
         val curve = if (energyDiffers || startsWithVocal) MixCurve.LINEAR else MixCurve.EQUAL_POWER
         val reason = buildList {
             val gap = String.format(Locale.ROOT, "%.1f%%", tempoDifference * 100)
-            when (mode) {
-                TransitionMode.STRETCH -> add(String.format(Locale.ROOT, "变速同步，A ×%.3f，B 原速", ratio))
-                TransitionMode.BRIDGE -> add("速度差 $gap，原速桥接")
-                TransitionMode.CROSSFADE -> add(
-                    if (largeGap) "速度差 $gap，使用原速短交叉" else "A 与 B 均以原速试听，使用交叉淡化"
-                )
+            when {
+                choice.type == TransitionType.BRIDGE -> add("速度差 $gap，原速桥接")
+                mode == TransitionMode.STRETCH -> add(String.format(Locale.ROOT, "变速同步，A ×%.3f，B 原速", ratio))
+                else -> add("A 与 B 均以原速试听")
             }
             if (mode != TransitionMode.CROSSFADE && inHysteresis) add("处于滞回区，沿用同步模式")
             if (lastAVocalEnd != null) {
@@ -305,14 +325,15 @@ object MixPlanner {
                     bSpans.any { bSourceStart >= it.start && bSourceStart < it.end } -> add("B 从有效前奏进入")
                 }
             }
-            if (mode != TransitionMode.CROSSFADE) {
+            if (mode != TransitionMode.CROSSFADE || choice.type == TransitionType.BRIDGE) {
                 add(selection.alignment ?: "有声区内缺少可用的对齐拍点")
             }
             harmony.distance?.let { add("Camelot 距离 $it") }
             if (bGainDb != 0.0) add(String.format(Locale.ROOT, "B 响度增益 %+.1f dB", bGainDb))
             val fade = when {
-                harmony.overlap == HarmonicOverlap.FILTERED -> "滤波交叉"
-                mode == TransitionMode.BRIDGE -> "中高频短等功率交叉"
+                choice.type == TransitionType.FILTER_SWEEP -> "双侧扫频"
+                choice.type == TransitionType.BRIDGE && harmony.overlap == HarmonicOverlap.FILTERED -> "高通滤波桥接"
+                choice.type == TransitionType.BRIDGE -> "中高频短等功率交叉"
                 handoff != null -> "中高频等功率交叉"
                 curve == MixCurve.LINEAR -> "线性交叉"
                 else -> "等功率交叉"
@@ -321,16 +342,49 @@ object MixPlanner {
             if (handoff != null) {
                 val action = when {
                     harmony.overlap == HarmonicOverlap.FILTERED -> "滤波在 %.1f%% 处交接"
-                    mode == TransitionMode.BRIDGE -> "低频在 %.1f%% 处瞬时换手"
+                    choice.type == TransitionType.BRIDGE -> "低频在 %.1f%% 处瞬时换手"
                     else -> "低频在 %.1f%% 处线性交接"
                 }
                 add(String.format(Locale.ROOT, action, handoff * 100))
             }
         }.joinToString(" · ")
-        return MixPlan(
+        val base = MixPlan(
             chosen.start, bSourceStart, chosen.bars, chosen.seconds, ratio, handoff, curve, reason,
             target, chosen.offset, 20 * log10(aWindowRms), 20 * log10(bWindowRms), vocalStartB, mode,
             bGainDb, preMixLufs, harmony.overlap
+        )
+        val params = TransitionTypeParams(echoBeatSec = aBeat.coerceIn(0.01, 4.0))
+        if (choice.type.sequential) {
+            val noMix = choice.type == TransitionType.NO_MIX
+            val cut = if (noMix) a.durationSec else {
+                // 干声切点尽量贴近原定交接位置，只使用有声区内的小节线。
+                aGrid.bars.filter { it > 0.0 && it <= lastSoundA && aSpans.any { span -> it > span.start && it <= span.end } }
+                    .minByOrNull { abs(it - aEnd) } ?: aEnd.coerceIn(0.0, lastSoundA)
+            }
+            val bEntry = if (noMix) 0.0 else firstSoundB
+            val tail = if (choice.type == TransitionType.ECHO_OUT) params.echoTailFrames.toDouble() / Mixer.SR else 0.0
+            val detail = String.format(Locale.ROOT, "A 原速，%.2fs 切换，B 从 %.2fs 原速进入", cut, bEntry)
+            val notes = buildList {
+                add(choice.reason)
+                add(detail)
+                if (startsWithVocal) add("B 开头即有人声")
+                if (tail > 0.0) add(String.format(Locale.ROOT, "B 等待 %.2fs 回声尾", tail))
+                if (!noMix && firstSoundB >= b.analyzedFromSec + SILENT_LEAD_SEC) add("避开 B 的静音开头")
+            }.joinToString(" · ")
+            val measuredB = bRms.rms(bEntry, minOf(bEntry + bBeat, b.durationSec))
+            return base.copy(
+                transitionStartSec = cut, bSourceStartSec = bEntry, transitionBars = 0, transitionDurationSec = tail,
+                tempoRatio = 1.0, bassHandoffAt = null, stretchTarget = StretchTarget.NONE, alignOffsetSec = 0.0,
+                transitionMode = TransitionMode.CROSSFADE, harmonicOverlap = HarmonicOverlap.FULL,
+                aRmsDb = 20 * log10(aRms.rms((cut - aBeat).coerceAtLeast(0.0), cut)),
+                bRmsDb = 20 * log10(measuredB),
+                reason = notes, transitionType = choice.type, typeParams = params
+            )
+        }
+        return base.copy(
+            reason = "$reason · ${choice.reason}",
+            transitionMode = if (choice.type == TransitionType.BRIDGE) TransitionMode.BRIDGE else mode,
+            transitionType = choice.type, typeParams = params
         )
     }
 

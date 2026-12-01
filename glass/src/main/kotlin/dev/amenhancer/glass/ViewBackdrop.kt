@@ -60,6 +60,11 @@ class ViewBackdrop(
         }
     }
 
+    /** A host View can move a Compose island without changing its local layout or the source. */
+    fun invalidateConsumers() {
+        if (ready && !closed) observerSnapshot.forEach { it() }
+    }
+
     fun start() {
         check(!closed)
         if (observer != null) return
@@ -97,7 +102,7 @@ class ViewBackdrop(
                 bottomBand?.let(::recordBottomBand)
                 matrixValues.copyInto(previousMatrix)
                 ready = true
-                observerSnapshot.forEach { it() }
+                invalidateConsumers()
             }
         } catch (error: Throwable) {
             recording = false

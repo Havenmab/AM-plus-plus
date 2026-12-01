@@ -777,6 +777,7 @@ internal open class PhoneGlassSession(
         navFrame?.let { if (it.outlineProvider != null) it.outlineProvider = null }
         miniRoot?.background = null
         val progress = slide.coerceIn(0f, 1f)
+        val previousNavOffset = navFrame?.translationY
         driveNavFrameExit(progress)
         fun blend(start: Float, end: Float): Float {
             val t = ((progress - start) / (end - start)).coerceIn(0f, 1f)
@@ -855,6 +856,16 @@ internal open class PhoneGlassSession(
         // covers the screen. The mini glass stays GONE until the original 60% boundary.
         val prewarmCapture = !consumerVisible && returningToMini && progress in 0.6f..0.85f
         val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture) == true
+        if (returningToMini && navFrame?.translationY != previousNavOffset && backdropConsumerVisible(navGlass)) {
+            // The navigation's inner Compose layers can still contain the offscreen sample.
+            backdrop?.let { capture ->
+                capture.invalidateConsumers()
+                if (progress == 0f) navGlass?.postOnAnimation {
+                    // Compose may have cached the previous window transform earlier in this frame.
+                    runCatching(capture::invalidateConsumers).onFailure(::scheduleFailure)
+                }
+            }
+        }
         return revivedMiniGlass || (consumerVisible && captureResumed)
     }
 

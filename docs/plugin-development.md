@@ -108,7 +108,6 @@ PluginRegistration.close() 关闭单条注册。作用域关闭后已安装框�
 ```text
 python scripts/verify-architecture.py
 python scripts/verify-profile-data.py
-python scripts/verify-glass-reference.py
 ./gradlew test :app:lintDebug :app:lintVitalRelease :glass:lintDebug :host-applemusic:lintDebug :plugin-api:lintDebug :plugin-runtime:lintDebug :app:assembleDebug :app:assembleRelease :plugin-api:exportSdk
 ```
 

@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
-import com.kyant.backdrop.backdrops.ViewBackdrop
+import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton

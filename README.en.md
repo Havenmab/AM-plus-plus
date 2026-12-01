@@ -211,7 +211,8 @@ For development and adaptation, see the [documentation index](docs/README.md) an
 Licensed under the [GNU General Public License v3.0](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party licenses.
 
 - [AMLyricBlur](https://github.com/a23bc/amlyricblur): lyric blur.
-- [AndroidLiquidGlass / Backdrop](https://github.com/Kyant0/AndroidLiquidGlass): Liquid Glass effects and interactions.
+- Liquid Glass material and backdrop sampling from [Glasmio](https://github.com/NEORUAA/Glasmio).
+- Original navigation layout and drag interaction from [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass).
 
 ## Star History
 

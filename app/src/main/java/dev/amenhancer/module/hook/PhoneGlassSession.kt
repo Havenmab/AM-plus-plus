@@ -29,10 +29,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.ViewBackdrop
 import dev.amenhancer.glass.BottomScrim
-import dev.amenhancer.glass.GlassBarCollapsePolicy
 import dev.amenhancer.glass.GlassGeometry
+import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.GlassNavigation
 import dev.amenhancer.glass.GlassPolicy
@@ -348,7 +347,7 @@ internal open class PhoneGlassSession(
                         { color -> if (miniForegroundEnabled && miniGlass === glass) miniForeground?.apply(color) }
                     } else null
                     NativeLiquidButton(bg, input, glassExpansion, panelBlur = navBlurDp.dp,
-                        miniHeightDp = if (glassExpansion > 0f) (miniHeightPx() / density).roundToInt() else geometry.miniHeightDp,
+                        miniHeightDp = geometry.miniHeightDp,
                         sampleForeground = !barCollapse.isRunning,
                         onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
                         miniContent?.let { v -> writeOwnedTransform(v, "scaleX", sx); writeOwnedTransform(v, "scaleY", sy); writeOwnedTransform(v, "translationX", x); writeOwnedTransform(v, "translationY", y) }
@@ -564,12 +563,13 @@ internal open class PhoneGlassSession(
         miniContent?.let { content ->
             save(content)
             val params = content.layoutParams
-            val contentHeight = miniContentHeightPx()
+            val contentHeight = dp(minOf(GlassPolicy.MINI_HEIGHT_DP, geometry.miniHeightDp))
             params.height = contentHeight
             if (params is ViewGroup.MarginLayoutParams) {
                 val slot = capsuleMarginsPx(navFrame?.width ?: 0, mini = true)
                 params.leftMargin = slot[0]; params.rightMargin = slot[1]
-                params.topMargin = miniTopInsetPx(contentHeight)
+                val topOffset = (dp(geometry.miniHeightDp) - contentHeight) / 2
+                if (topOffset != 0) params.topMargin = topOffset
             }
             content.layoutParams = params
             listOf(ChromeResource.VIDEO_SURFACE_CONTAINER, ChromeResource.MINI_PLAYER_PLAY_BTN, ChromeResource.MINI_PLAYER_NEXT_BTN).forEach { name ->
@@ -588,15 +588,6 @@ internal open class PhoneGlassSession(
 
     protected fun miniDropPx(): Float = barCollapse.miniDropPx(dp(geometry.miniHeightDp).toFloat())
 
-    private fun miniHeightPx(): Int {
-        val height = dp(geometry.miniHeightDp)
-        return if (barCollapse.hasPresentation) GlassBarCollapsePolicy.miniHeight(height, density, barCollapse.progress) else height
-    }
-
-    private fun miniContentHeightPx(): Int = minOf(dp(GlassPolicy.MINI_HEIGHT_DP), miniHeightPx())
-
-    private fun miniTopInsetPx(height: Int): Int = (dp(geometry.miniHeightDp) - height) / 2
-
     private fun updateGeometry() {
         val height = dp(GlassPolicy.NAV_HEIGHT_DP + bottomGapDp) + bottomInset
         navFrame?.let { frame ->
@@ -611,23 +602,14 @@ internal open class PhoneGlassSession(
             fun applySlot(view: View?, slot: IntArray) {
                 val surface = view ?: return
                 val params = surface.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-                val nativeMini = surface === miniContent
-                val contentHeight = when {
-                    nativeMini -> miniContentHeightPx()
-                    surface === miniGlass -> miniHeightPx()
-                    else -> params.height
-                }
-                val top = if (nativeMini || surface === miniGlass) miniTopInsetPx(contentHeight) else params.topMargin
-                if (params.leftMargin != slot[0] || params.rightMargin != slot[1] ||
-                    params.height != contentHeight || params.topMargin != top) {
+                if (params.leftMargin != slot[0] || params.rightMargin != slot[1]) {
                     params.leftMargin = slot[0]; params.rightMargin = slot[1]
-                    params.height = contentHeight; params.topMargin = top
                     val nativeRoot = miniRoot
-                    if (nativeMini && barCollapse.isRunning && isCollapsed &&
+                    if (surface === miniContent && barCollapse.isRunning && isCollapsed &&
                         nativeRoot != null && surface.parent === nativeRoot && nativeRoot.isLaidOut &&
                         nativeRoot.isShown && nativeRoot.width > 0 && nativeRoot.height > 0 &&
                         !nativeRoot.isLayoutRequested && !surface.isLayoutRequested) {
-                        // Only this native mini subtree changes size. Measuring its existing
+                        // Only this native mini subtree changes width. Measuring its existing
                         // FrameLayout locally keeps the host page out of the animation layout.
                         surface.forceLayout()
                         nativeRoot.forceLayout()
@@ -792,12 +774,11 @@ internal open class PhoneGlassSession(
             if (!hideTransparentMiniGlass) {
                 val sheet = glass.parent as? FrameLayout
                 if (sheet != null && sheet !== miniRoot) {
-                    val collapsedHeight = miniHeightPx()
+                    val collapsedHeight = dp(geometry.miniHeightDp)
                     if (miniVisible && progress == 0f) {
                         val miniPosition = IntArray(2).also { miniRoot?.getLocationInWindow(it) }
                         val sheetPosition = IntArray(2).also(sheet::getLocationInWindow)
-                        val miniInset = miniTopInsetPx(collapsedHeight)
-                        miniOffsetInSheet = miniPosition[1] - sheetPosition[1] + miniInset
+                        miniOffsetInSheet = miniPosition[1] - sheetPosition[1]
                     }
                     // Keep the tablet's original capsule anchor, but stop the
                     // horizontal morph at 80% of the sheet width. This reduces

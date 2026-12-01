@@ -1,7 +1,8 @@
-package com.kyant.backdrop.catalog.utils
+package dev.amenhancer.glass
 
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.snapshots.Snapshot
+import io.github.neoruaa.glasmio.glass.DampedDragAnimation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +39,7 @@ class DampedDragAnimationTest {
             assertEquals(4f, harness.animation.targetValue, .001f)
             assertEquals(1f, harness.animation.pressProgress, .001f)
             assertEquals(1.5f, harness.animation.scaleX, .001f)
-            assertEquals(1.45f, harness.animation.scaleY, .001f)
+            assertEquals(1.45f, harness.animation.navigationThumbScaleY(), .001f)
         } finally { harness.close() }
     }
 
@@ -60,7 +61,7 @@ class DampedDragAnimationTest {
             assertEquals(0f, harness.animation.velocity, .001f)
             assertEquals(0f, harness.animation.pressProgress, .001f)
             assertEquals(1f, harness.animation.scaleX, .001f)
-            assertEquals(1f, harness.animation.scaleY, .001f)
+            assertEquals(1f, harness.animation.navigationThumbScaleY(), .001f)
         } finally { harness.close() }
     }
 
@@ -78,7 +79,7 @@ class DampedDragAnimationTest {
 
             assertEquals(1f, harness.animation.pressProgress, .001f)
             assertEquals(1.5f, harness.animation.scaleX, .001f)
-            assertEquals(1.45f, harness.animation.scaleY, .001f)
+            assertEquals(1.45f, harness.animation.navigationThumbScaleY(), .001f)
         } finally { harness.close() }
     }
 
@@ -91,7 +92,7 @@ class DampedDragAnimationTest {
         private var timeNanos = 0L
         val animation = DampedDragAnimation(scope, initialValue = 0f, valueRange = 0f..4f,
             visibilityThreshold = .001f, initialScale = 1f, pressedScale = 1.5f,
-            pressedScaleY = 1.45f, onDragStarted = {}, onDragStopped = {}, onDrag = { _, _ -> })
+            onDragStarted = {}, onDragStopped = {}, onDrag = { _, _ -> })
 
         fun startDrag() {
             animation.press()

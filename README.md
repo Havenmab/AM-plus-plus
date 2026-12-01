@@ -212,7 +212,8 @@ scripts/                  开发辅助脚本
 本项目以 [GNU General Public License v3.0](LICENSE) 开源。第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 - [AMLyricBlur](https://github.com/a23bc/amlyricblur)：歌词模糊。
-- [AndroidLiquidGlass / Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)：液态玻璃效果与交互。
+- [Glasmio](https://github.com/NEORUAA/Glasmio)：液态玻璃材质与背景采样。
+- [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)：导航栏布局与拖动交互的原始实现。
 
 ## Star History
 

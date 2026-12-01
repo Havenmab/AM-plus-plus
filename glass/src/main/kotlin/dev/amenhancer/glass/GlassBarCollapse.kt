@@ -2,7 +2,6 @@ package dev.amenhancer.glass
 
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
-import kotlin.math.roundToInt
 
 /**
  * Scroll collapse geometry for the phone bottom bar: 0 = one capsule holding every tab, 1 = the
@@ -20,12 +19,11 @@ object GlassBarCollapsePolicy {
     const val CONTROL_DP = GlassPolicy.MINI_HEIGHT_DP
 
     /**
-     * Collapsed row height, equal to [CONTROL_DP]. The side controls are bottom-anchored
-     * to the expanded bar's bottom edge, with the shorter mini player centered within the row.
+     * Collapsed row height, equal to [CONTROL_DP]. The three controls are that tall and
+     * **bottom-anchored** to the expanded bar's bottom edge, so the collapsed row is exactly
+     * `[X, X + CONTROL_DP]` and the control face and the row share one bottom edge.
      */
     const val ROW_DP = CONTROL_DP
-
-    const val COLLAPSED_MINI_DP = 39
 
     /** Gap between the collapsed capsule, the mini player and the detached search control. */
     const val GAP_DP = 8
@@ -158,11 +156,6 @@ object GlassBarCollapsePolicy {
     /** See [miniStartMargin]; [endReserve] is the detached control's width plus its gap. */
     fun miniEndMargin(expandedMargin: Float, endReserve: Float, p: Float): Float =
         lerp(expandedMargin, expandedMargin + endReserve, p)
-
-    fun miniHeight(expandedHeightPx: Int, density: Float, p: Float): Int {
-        val collapsedHeightPx = (COLLAPSED_MINI_DP * density).roundToInt().coerceAtMost(expandedHeightPx)
-        return lerp(expandedHeightPx.toFloat(), collapsedHeightPx.toFloat(), progress(p)).roundToInt()
-    }
 
     /**
      * How far the mini drops so its bottom edge lands on the collapsed row's bottom edge, the same

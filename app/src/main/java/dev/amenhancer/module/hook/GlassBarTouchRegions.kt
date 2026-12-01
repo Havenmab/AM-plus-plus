@@ -4,7 +4,6 @@ import android.view.MotionEvent
 import android.view.View
 import dev.amenhancer.glass.GlassBarCollapseLayout
 import dev.amenhancer.glass.GlassBarCollapsePolicy
-import dev.amenhancer.glass.GlassPolicy
 
 /** Screen-space chrome regions; native event dispatch and mini controls remain untouched. */
 internal object GlassBarTouchRegions {
@@ -39,7 +38,7 @@ internal object GlassBarTouchRegions {
         val x = event.rawX - location[0]
         val y = event.rawY - location[1]
         val rowWidth = glass.width.toFloat()
-        val controls = GlassBarCollapseLayout.controls(rowWidth, GlassPolicy.NAV_HEIGHT_DP * density,
+        val controls = GlassBarCollapseLayout.controls(rowWidth, glass.height.toFloat(),
             density, tabsCount, progress, appearance.collapseReboundScale, appearance.expandReboundScale)
         fun hits(left: Float, width: Float): Boolean {
             val extraX = (48f * density - width).coerceAtLeast(0f) / 2f

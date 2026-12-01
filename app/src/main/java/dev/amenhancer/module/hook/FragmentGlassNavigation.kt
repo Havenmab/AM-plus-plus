@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -49,9 +50,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -113,7 +114,9 @@ internal fun FragmentGlassNavigation(
     val selection = rememberUpdatedState(select)
     val confirmed = rememberUpdatedState(snapshot.selectedId)
     val drawn = rememberUpdatedState(onDrawn)
-    val highlight = remember(scope) { InteractiveHighlight(scope) }
+    var highlightPosition by remember { mutableStateOf(Offset.Zero) }
+    val highlight = remember(scope) { InteractiveHighlight(scope) { _, _ -> highlightPosition } }
+    val capsule = remember { Capsule() }
     val center = remember { Animatable(0f) }
     val width = remember { Animatable(0f) }
     val press = remember { Animatable(0f) }
@@ -149,7 +152,8 @@ internal fun FragmentGlassNavigation(
                         var released = false
                         pointerX = down.position.x
                         dragging = true
-                        highlight.pressAt(down.position)
+                        highlightPosition = down.position
+                        highlight.startPress(down.position)
                         scope.launch { press.animateTo(1f, spring(.8f, 700f)) }
                         try {
                             while (true) {
@@ -166,7 +170,7 @@ internal fun FragmentGlassNavigation(
                                     abs(change.position.y - origin.y) > abs(change.position.x - origin.x)) break
                                 moved = moved || (change.position - origin).getDistance() > viewConfiguration.touchSlop
                                 pointerX = change.position.x.coerceIn(cells.minOf { it.start }, cells.maxOf { it.end })
-                                highlight.moveTo(change.position)
+                                highlightPosition = change.position
                                 val target = NavigationGeometry.nearestEnabled(cells, pointerX)
                                 if (target != null) {
                                     scope.launch { center.snapTo(pointerX) }
@@ -180,7 +184,7 @@ internal fun FragmentGlassNavigation(
                             }
                         } finally {
                             dragging = false
-                            highlight.releasePress()
+                            highlight.endPress()
                             scope.launch { press.animateTo(0f, spring(.85f, 500f)) }
                             // Rejected native actions settle back to the confirmed native destination.
                             cells.firstOrNull { it.id == confirmed.value }?.let { cell ->
@@ -191,12 +195,12 @@ internal fun FragmentGlassNavigation(
                     }
                 } finally {
                     dragging = false
-                    highlight.releasePress()
+                    highlight.cancelPress()
                     scope.launch { press.snapTo(0f) }
                 }
             }
-            .glasmioNavigationMaterial(backdrop, Capsule(), material, blurDp.dp, 24.dp) { press.value }
-            .then(highlight.modifier))
+            .glasmioNavigationMaterial(backdrop, capsule, material, blurDp.dp, 24.dp) { press.value }
+            .clip(capsule).then(highlight.modifier))
         Box(Modifier.absoluteOffset { IntOffset((center.value - width.value / 2).roundToInt(), 4.dp.roundToPx()) }
             .layout { measurable, constraints ->
                 val widthPx = width.value.roundToInt().coerceIn(1, constraints.maxWidth.coerceAtLeast(1))
@@ -205,7 +209,7 @@ internal fun FragmentGlassNavigation(
             }
             .height(with(density) { (panelHeight - 8.dp.toPx()).coerceAtLeast(1f).toDp() })
             .graphicsLayer { scaleX = 1f + .08f * press.value; scaleY = 1f + .08f * press.value }
-            .glasmioNavigationMaterial(backdrop, Capsule(), accent.copy(alpha = .14f), blurDp.dp, 12.dp))
+            .glasmioNavigationMaterial(backdrop, capsule, accent.copy(alpha = .14f), blurDp.dp, 12.dp))
         Canvas(Modifier.fillMaxSize().drawWithContent {
             drawContent()
             if (geometryReady) drawn.value(snapshot.revision)

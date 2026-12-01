@@ -188,14 +188,6 @@ class PhoneLiquidGlassStructuralRegressionTest {
     }
 
     @Test
-    fun `reference sources retain their pinned provenance`() {
-        val provenance = projectFile("backdrop/UPSTREAM.md")
-        assertTrue(provenance.contains("65ab177e90e5c1d8c62e70cf7755841982da65f6"))
-        assertTrue(projectFile("backdrop/LICENSE").contains("Apache License"))
-        assertTrue(projectFile("settings.gradle.kts").contains(":backdrop"))
-    }
-
-    @Test
     fun `keeps pager pages under the glass`() {
         val session = source("dev/amenhancer/module/hook/PhoneGlassSession.kt")
         // ViewPager2 lays its pages out inside an internal RecyclerView. Padding that
@@ -307,7 +299,7 @@ class PhoneLiquidGlassStructuralRegressionTest {
         val phone = source("dev/amenhancer/module/hook/FragmentPhoneGlassSession.kt")
         val binding = projectFile("host-applemusic/src/main/java/dev/amenhancer/module/hook/FragmentPhoneChromeBinding.kt")
         val port = source("dev/amenhancer/module/hook/FragmentPhoneChromePort.kt")
-        val tabs = projectFile("glass/src/main/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt")
+        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
         val navigation = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigation.kt")
         val policy = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassBarCollapse.kt")
         val layout = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassBarCollapseLayout.kt")
@@ -473,7 +465,7 @@ class PhoneLiquidGlassStructuralRegressionTest {
 
     @Test
     fun `the collapsed capsule press feedback is a capsule, not the stock ripple`() {
-        val tabs = projectFile("glass/src/main/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt")
+        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
         // The compact face is the panel's full bounding SQUARE, so the stock rectangular ripple
         // drew a square highlight over a round button — and because the box is dropped by
         // `collapseDropPx` while the ripple is inset from its own bounds, the square also read as
@@ -483,17 +475,12 @@ class PhoneLiquidGlassStructuralRegressionTest {
         val clipAt = tabs.indexOf(".clip(GlassCollapseShapes.capsule(optimizeCollapseRendering))")
         val clickableAt = tabs.indexOf("if (interactive) Modifier.clickable(onClick = onExpandRequest!!)")
         assertTrue("the clip must precede the clickable it clips", clipAt in 1 until clickableAt)
-        // The highlight primitive must be clipped to the same shape on the wide bar too, so the two
-        // buttons cannot diverge.
-        assertTrue(tabs.contains("shape = GlassCollapseShapes.capsule(optimizeCollapseRendering),"))
-        val highlight = projectFile("glass/src/main/kotlin/com/kyant/backdrop/catalog/utils/InteractiveHighlight.kt")
-        assertTrue(highlight.contains("val shape: Shape? = null"))
-        assertTrue(highlight.contains("clipPath(Path().apply { addOutline(outline) }) { drawHighlight(progress) }"))
+
     }
 
     @Test
     fun `the highlight follows the panel into the collapsed circle`() {
-        val tabs = projectFile("glass/src/main/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt")
+        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
         // The light was pinned to the selected tab's CELL centre. Collapsed the panel is
         // a 43dp circle and that cell centre lands near the circle's left edge, so the glow appeared
         // offset from the button. It now blends to the panel's own centre on the collapse progress.
@@ -506,7 +493,7 @@ class PhoneLiquidGlassStructuralRegressionTest {
 
     @Test
     fun `the expand rebound is rendered with required sizing`() {
-        val tabs = projectFile("glass/src/main/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt")
+        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
         // The panel's expanded width IS the row's width, so the outward expand
         // overshoot asked for a size the box could not offer and the plain size modifiers coerced it
         // into the incoming constraints — ~8.5dp of travel computed correctly and then silently

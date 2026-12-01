@@ -1,12 +1,4 @@
-/*
- * Derived from AndroidLiquidGlass / Backdrop 2.0.1
- * (https://github.com/Kyant0/AndroidLiquidGlass), commit
- * 65ab177e90e5c1d8c62e70cf7755841982da65f6, Apache License 2.0.
- * AM++ addition: not part of upstream Backdrop.
- * See backdrop/UPSTREAM.md and THIRD_PARTY_NOTICES.md.
- */
-
-package com.kyant.backdrop.backdrops
+package dev.amenhancer.glass
 
 import android.graphics.Matrix
 import android.graphics.RenderNode
@@ -14,21 +6,16 @@ import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Density
-import com.kyant.backdrop.Backdrop
-import dev.amenhancer.backdrop.traceBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import kotlin.math.abs
 
-/** AM++ Android View bridge. The source must NOT contain any consumer of this backdrop. */
+/** Records the host page for Glasmio. The source must exclude the glass views sampling it. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 class ViewBackdrop(
     private val source: View,
@@ -40,21 +27,30 @@ class ViewBackdrop(
     private val sourceToWindow = Matrix()
     private val targetToWindow = Matrix()
     private val windowToTarget = Matrix()
+    private val rootMatrix = Matrix()
+    private val windowToSource = Matrix()
     private val previousMatrix = FloatArray(9)
     private val matrixValues = FloatArray(9)
     private val location = IntArray(2)
     private val rootOrigin = FloatArray(2)
-    private var generation by mutableIntStateOf(0)
+    private val targetMatrixValues = FloatArray(9).apply { this[8] = 1f }
+    private val sourceObservers = LinkedHashSet<() -> Unit>()
+    private var observerSnapshot = emptyList<() -> Unit>()
     private var observer: ViewTreeObserver? = null
     private var recording = false
     private var closed = false
     private var captureEnabled = true
     var ready: Boolean = false
         private set
-    var recordings: Long = 0
-        private set
 
     override val isCoordinatesDependent = true
+
+    override fun observeSourceChanges(observer: () -> Unit): () -> Unit {
+        if (!closed && sourceObservers.add(observer)) observerSnapshot = sourceObservers.toList()
+        return {
+            if (sourceObservers.remove(observer)) observerSnapshot = sourceObservers.toList()
+        }
+    }
 
     fun start() {
         check(!closed)
@@ -92,8 +88,7 @@ class ViewBackdrop(
                 }
                 matrixValues.copyInto(previousMatrix)
                 ready = true
-                recordings++
-                generation++
+                observerSnapshot.forEach { it() }
             }
         } catch (error: Throwable) {
             recording = false
@@ -125,7 +120,6 @@ class ViewBackdrop(
             else if (source.resources.configuration.uiMode and 0x30 == 0x20) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         canvas.drawColor(color or 0xff000000.toInt())
         val background = source.rootView.background ?: return
-        val windowToSource = Matrix()
         if (!sourceToWindow.invert(windowToSource)) return
         val count = canvas.save()
         try {
@@ -139,7 +133,7 @@ class ViewBackdrop(
     private fun updateSourceMatrix() {
         sourceToWindow.reset()
         source.transformMatrixToGlobal(sourceToWindow)
-        val rootMatrix = Matrix()
+        rootMatrix.reset()
         source.rootView.transformMatrixToGlobal(rootMatrix)
         rootOrigin.fill(0f)
         rootMatrix.mapPoints(rootOrigin)
@@ -152,24 +146,28 @@ class ViewBackdrop(
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
     ) {
-        @Suppress("UNUSED_VARIABLE") val frame = generation
         if (!ready || closed || coordinates == null || !coordinates.isAttached) return
         val origin = coordinates.localToWindow(Offset.Zero)
         val x = coordinates.localToWindow(Offset(1f, 0f)) - origin
         val y = coordinates.localToWindow(Offset(0f, 1f)) - origin
-        targetToWindow.setValues(floatArrayOf(x.x, y.x, origin.x, x.y, y.y, origin.y, 0f, 0f, 1f))
+        targetMatrixValues[0] = x.x
+        targetMatrixValues[1] = y.x
+        targetMatrixValues[2] = origin.x
+        targetMatrixValues[3] = x.y
+        targetMatrixValues[4] = y.y
+        targetMatrixValues[5] = origin.y
+        targetToWindow.setValues(targetMatrixValues)
         if (!targetToWindow.invert(windowToTarget)) return
-        // localToWindow already includes the consumer's full layer transform. Applying the
-        // LayerBackdrop inverse scale a second time would distort the sampled background.
-        withTransform({}) {
-            val canvas = drawContext.canvas.nativeCanvas
-            check(canvas.isHardwareAccelerated) { "ViewBackdrop cannot render into a software canvas" }
-            val save = canvas.save()
-            try {
-                canvas.concat(windowToTarget)
-                canvas.concat(sourceToWindow)
-                canvas.drawRenderNode(node)
-            } finally { canvas.restoreToCount(save) }
+        // localToWindow already includes the consumer's press deformation.
+        val canvas = drawContext.canvas.nativeCanvas
+        check(canvas.isHardwareAccelerated) { "ViewBackdrop cannot render into a software canvas" }
+        val save = canvas.save()
+        try {
+            canvas.concat(windowToTarget)
+            canvas.concat(sourceToWindow)
+            canvas.drawRenderNode(node)
+        } finally {
+            canvas.restoreToCount(save)
         }
     }
 
@@ -178,6 +176,8 @@ class ViewBackdrop(
         closed = true
         observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
         observer = null
+        sourceObservers.clear()
+        observerSnapshot = emptyList()
         node.discardDisplayList()
         ready = false
     }

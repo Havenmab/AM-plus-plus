@@ -472,7 +472,7 @@
 | CJK辉光 | 独立 `cjk` 配置/作用域、原生时序与共享高亮一致性 | [CJK](host-adaptation-guide.md#cjk-animation)；矩阵结果链接 |
 | 歌词效果优化 | 共用配置键与重启门禁；替换和声修复、逐行双声部对齐、CJK末词补偿与英语拆词资格使用现有 `lyricRepairs`，保留各项完整诊断并按 parser 与已声明可选项汇总整体状态；英语对象、跨行扫光与活动行高亮各按独立契约安装、报告和验收 | [替换和声](host-adaptation-guide.md#simplified-replacement-backgrounds) / [逐行双声部](host-adaptation-guide.md#line-lyric-agent-alignment) / [CJK末词与英语拆词](host-adaptation-guide.md#cjk-animation) / [跨行](host-adaptation-guide.md#lyric-wrap-sweep) / [活动行](host-adaptation-guide.md#lyric-background-highlight)；矩阵结果链接 |
 | 玻璃输入/动画 | 单一owner、起点归属、方向/边界、共享几何、原生触摸及展开恢复 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；矩阵结果链接 |
-| 玻璃材质/上游 | 默认门禁、前缀/承载复用、帧阶段、隐藏资源与当前窗口失效 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；来源pin与人工结果 |
+| 玻璃材质/上游 | Glasmio 版本、背景与折射采样、帧阶段、隐藏图层与窗口变化 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；人工验收结果 |
 | 预热 | 隐藏事务/同步副作用归属、有界任务与日志阶段，不改导航状态 | [规则](host-adaptation-guide.md#startup-page-prewarm)；矩阵结果链接 |
 | 平板布局/视频 | CSS策略、原生角色/模式、QUEUE渐变、首帧失效、尺寸写入者与恢复 | [规则](host-adaptation-guide.md#tablet-layout)；矩阵结果链接 |
 | 设置/数据/SDK | 最新草稿保存、返回/失败/取消、LLM 思考格式及有效参数、普通设置 schema 升级与资产兼容、插件设置子页/close、注册记录/公共协议 | [规则](host-adaptation-guide.md#settings-data-plugins)；矩阵结果链接 |

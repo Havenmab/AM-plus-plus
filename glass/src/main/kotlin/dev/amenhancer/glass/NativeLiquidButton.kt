@@ -30,7 +30,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlassPressHighlight
@@ -62,7 +62,6 @@ fun NativeLiquidButton(
 ) {
     val isDark = isSystemInDarkTheme()
     val colors = remember(isDark) { defaultGlassColors(isDark) }
-    val glasmioBackdrop = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
     val capsuleShape = GlassCollapseShapes.capsule(false)
     val shape = remember(expansion, capsuleShape, miniHeightDp) {
         if (expansion == 0f) capsuleShape else RoundedCornerShape(lerp(miniHeightDp / 2f, 24f, expansion).dp)
@@ -145,7 +144,7 @@ fun NativeLiquidButton(
                 modifier = Modifier.fillMaxSize().onSizeChanged {
                     surfaceSize = Size(it.width.toFloat(), it.height.toFloat())
                 },
-                backdrop = glasmioBackdrop,
+                backdrop = backdrop,
                 shape = shape,
                 style = GlassSurfaceStyle.Navigation,
                 frostRadius = frostRadius,

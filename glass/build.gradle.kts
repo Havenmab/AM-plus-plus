@@ -19,8 +19,7 @@ kotlin { compilerOptions {
 } }
 dependencies {
     implementation(project(":core"))
-    api(project(":backdrop"))
-    implementation("io.github.neoruaa.glasmio:glasmio-glass:0.1.4")
+    api("io.github.neoruaa.glasmio:glasmio-glass:0.1.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.lifecycle:lifecycle-runtime:2.9.4")
     implementation("androidx.savedstate:savedstate:1.3.3")

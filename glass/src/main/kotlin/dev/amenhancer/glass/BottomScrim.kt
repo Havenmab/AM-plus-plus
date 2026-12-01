@@ -14,10 +14,10 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.vibrancy
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy
 
 private fun smoothstep(value: Float): Float {
     val t = value.coerceIn(0f, 1f)
@@ -47,6 +47,7 @@ fun BottomScrim(backdrop: Backdrop) {
         Modifier.fillMaxSize().drawBackdrop(
             backdrop = backdrop,
             shape = { RectangleShape },
+            samplingScale = { _, _ -> 0.5f },
             effects = {
                 vibrancy()
                 blur(GlassPolicy.BOTTOM_SCRIM_BLUR_DP.dp.toPx())

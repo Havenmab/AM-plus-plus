@@ -40,7 +40,7 @@
 | `hook-runtime` | Xposed 接入、注册作用域、通用调用缓存、Hook 注册记录 | 不承载 Apple Music 版本策略或业务页面 |
 | `host-applemusic` | profile、符号与独立契约解析、歌词、设置、播放器、导航、元数据适配 | 私有成员和页面族差异集中于此，含原生位移读取与 Compose 边界识别 |
 | `app` | 功能装配、配置存储、设置界面、歌词服务与玻璃会话 | 经宿主能力/端口使用功能，不自行发现混淆成员 |
-| `glass` / `backdrop` | 材质、几何呈现、背景采样 | 不判断 Apple Music 版本资格；本地上游补丁按来源说明维护 |
+| `glass` | Glasmio 材质、导航与播放器几何、宿主背景采样 | Apple Music 版本资格由宿主适配层判断 |
 | `plugin-api` / `plugin-runtime` | 公共 SDK、导入加载、生命周期与冲突分析 | 公共协议不随宿主混淆变化；冲突分析使用通用注册记录 |
 
 部分模块共享 `dev.amenhancer.module.hook` 等包名，代码归属以目录和 Gradle 依赖为准。定位入口时同时记录模块路径，不能仅凭 import 判断边界。
@@ -665,25 +665,23 @@ Fragment 手机/平板共用 `FragmentMiniStartup`，在 `FragmentSurfaceBinding
 
 | 层面 | 维护约束 |
 |---|---|
-| 启用 | `LiquidBottomTabs.optimizeCollapseRendering` 默认 false；GlassNavigation 只在非空 collapseProgress 时打开，其他宿主及通用渲染默认保持 |
-| 材质复用 | vibrancy/blur 前缀按物理像素半径缓存，密度换算变化重建；lens/按压/圆角按当前尺寸求值。面板/折射源/水珠 modifier remember 按材质输入复用，缓存放上游命名空间之外 |
-| 承载预留 | minLayerSize 默认为零，仅收缩过渡按当前窗口展开几何/回弹上界和 VibrantBlur.paddedSize 预留；零值仍为零，稳定端点回零，不保留历史最大值 |
-| 逻辑尺寸 | 预留不改变效果 size、背景坐标、圆角或命中，录制仍见当前逻辑尺寸/padding，结束恢复 DrawContext；有效内容超预留仍绘制，额外背景不泄露 |
-| 合成与形状 | 收缩调用点选 Auto 裁切，材质效果继续负责模糊/镜片，默认 Offscreen 不改。GlassCollapseShapes 仅收缩手机选 Circular，完整播放器/其他宿主保持原圆角路径 |
-| mini | hasPresentation、收缩运行且完整播放器进度为零才预留；上界取当前父宽，slot 边距不为负，打开播放器回原材质路径，原生布局/输入保留 |
+| 启用 | `GlassNavigationTabs.optimizeCollapseRendering` 默认 false。`GlassNavigation` 在 `collapseProgress` 非空时启用，其他宿主直接使用展开几何 |
+| 材质与采样 | Glasmio 使用当前尺寸计算模糊和折射。原生页面提供背景，可见材质提供文字对比度采样，隐藏标签层提供选中水珠的折射源 |
+| 合成与形状 | `GlassCollapseShapes` 为支持收缩的手机导航使用标准圆角，其他宿主导航使用连续圆角。完整播放器过渡按当前进度计算 mini 轮廓 |
+| mini | Glasmio 材质跟随当前 mini 尺寸和播放器过渡圆角，原生 View 持有内容和触摸，关闭会话恢复原生布局与变换 |
 | 隐藏节点 | 折射源和分离搜索不可见时保持附着与层/材质资源，挂起子测量/放置及内部录制；门禁翻转后下次绘制前恢复 |
 | 帧阶段 | 连续尺寸在测量、位移/alpha 在 graphicsLayer 读当前不可变几何，组合只读显隐/交互/承载门禁；动态 modifier 逐轴按原顺序收敛约束，背板/折射源保留 required 语义 |
 | 标签排版 | 可见标签继续使用 `BasicText`；当前导航实例按 tab ID 只保存最近一次原始约束与 `TextLayoutResult`，表随菜单/样式/配置/字体 resolver/密度/方向重建，容量限当前菜单。隐藏折射标签仅在文字、样式、字体状态（无 stale）及原始约束匹配时复用该结果，否则由 `BasicText` 独立测量回退 |
 | 交互时效 | 拖拽、索引、按压高亮和补偿读当前几何提供者；标签/水珠沿 clamped resting width，仅背板继承回弹。透明度裁切与原 alpha 一致 |
-| 资源恢复 | 旋转、分屏、密度/配置变化重算预留；移除时释放层/效果，修改本地上游补丁同步维护 `backdrop/UPSTREAM.md` 与源码 pin |
+| 资源恢复 | 旋转、分屏、密度或配置变化时按当前窗口重算几何。销毁会话时释放 Compose 图层和宿主采样层。Glasmio 版本由 `glass/build.gradle.kts` 指定 |
 
-渲染优化保留弹簧参数、共享几何、位移端口、peek、内容留白和 mini 原生输入。不能以整体缩放文字/图标或冻结背景代替承载复用，单设备性能收益不作为所有设备保证。
+渲染分阶段读取弹簧进度，导航、mini、peek 与内容留白共用几何。文字和图标按当前控件布局，背景随页面实时更新。
 
-可见标签仍使用 `BasicText`，并由 `onTextLayout` 捕获真实的 `TextLayoutResult`；当前导航实例按 tab ID 只保存最近一次原始约束与结果，表随菜单、样式、配置、字体 resolver、密度或方向变化重建，容量限于当前菜单。隐藏折射标签仅在文字、样式、字体状态（无 stale）及原始约束匹配时直接使用该结果绘制；不匹配或隐藏层先于可见层测量时，继续由原 `BasicText` 独立测量回退。`LiquidBottomTabs` 的可选 `refractionContent` 默认仍使用原 `content`，只有 `GlassNavigation` 收缩路径传入替代文字绘制。可见与折射两份内容各自的图标、绘制/着色、触摸、图层及原单行省略号、基线、命中、选中和无障碍语义分别保留；原生列表和宿主契约边界不变。该复用是当前实例的最近一次排版结果复用，未命中原 `BasicText` 回退，不承诺固定命中率、统一减半或整页 RecyclerView 布局减少。
+可见标签使用 `BasicText`，并由 `onTextLayout` 记录实际的 `TextLayoutResult`。`GlassNavigationTabs` 默认用 `content` 构建折射标签，`GlassNavigation` 的收缩路径通过可选的 `refractionContent` 提供可复用排版的标签。缓存按当前菜单的 tab ID 存储，命中条件见上表。缓存未命中或隐藏层先测量时，由 `BasicText` 独立排版。可见标签负责触摸、命中、选中与无障碍语义，隐藏标签用于折射采样。两层均使用当前标签图标、颜色及单行省略规则。
 
 折射文字命中复用时，仍须按排版结果的实际尺寸测量、放置独立绘制节点，并保留基线；仅跳过重复 `BasicText` 的测量与放置。不能用空的 placement 块替代文字承载，或依赖未放置子树的绘制 modifier，否则选中指示器采样的源可能缺字。未命中时只测量、放置原 `BasicText`，两条路径都保留原有折射层坐标、颜色滤镜和显隐门禁。
 
-需要测量时沿既有 `AM++/` Trace：collapse/progress（进度×10000）/running、source/record、effects/update、backdrop/record/createLayer 及导航/mini measure/layout/recordView 分段；CPU 区段成对结束，不采样不写标记，CPU 分段不等于 GPU 耗时。操作与视觉标准见[收缩矩阵](feature-preservation.md#glass-collapse-rendering)，[清单](host-adaptation-checklist.md#glass-collapse-rendering-checks)仅登记证据及结果。
+测量时使用 `AM++/` Trace 的 `collapse/progress`（进度 × 10000）、`collapse/running`、`source/record` 及导航和 mini 的 `measure`、`layout`、`recordView`。CPU 区段成对结束，启用采样时写入标记。操作与视觉标准见[收缩矩阵](feature-preservation.md#glass-collapse-rendering)，证据和结果登记在[清单](host-adaptation-checklist.md#glass-collapse-rendering-checks)。
 
 性能对照使用同一页面、刷新率及相近滑动方式，按动画标记分别分析过渡与稳定区间；核对 Trace 缓冲区覆盖，只分析实际保留的时间。录制边界、CPU 父子区段及并行线程分别解释，不直接相加，不把整段录制掉帧率称为动画掉帧率。标记未覆盖的开销保留为未归因项，不直接归为纹理分配、shader 编译或 GPU 成本。
 

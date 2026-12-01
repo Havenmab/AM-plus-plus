@@ -1,6 +1,7 @@
 package dev.amenhancer.glass
 
 import dev.amenhancer.module.model.EnhancementDefaults
+import kotlin.math.roundToInt
 
 /** Host layout form carrying the verified liquid-glass seams. Both forms share one build whitelist. */
 enum class GlassHostForm { PhoneStacked, TabletDualPane }
@@ -104,12 +105,16 @@ object GlassPolicy {
     ): Int {
         val expandedStackDp = geometry.navHeightDp +
             if (miniVisible && !geometry.sideBySide) geometry.miniHeightDp + geometry.gapDp else 0
-        // Collapsed, the mini player shares the capsule's row instead of stacking above it.
-        val stackDp = GlassBarCollapsePolicy.lerp(
-            expandedStackDp.toFloat(),
-            GlassBarCollapsePolicy.ROW_DP.toFloat(),
+        // The native frame and its bar are rounded separately. The collapsed peek uses the
+        // resulting bottom gap and the same rounded height as the two buttons and mini player.
+        val navFramePx = ((geometry.navHeightDp + bottomGapDp) * density).roundToInt()
+        val navHeightPx = (geometry.navHeightDp * density).roundToInt()
+        val collapsedStackPx = navFramePx - navHeightPx + (GlassBarCollapsePolicy.ROW_DP * density).roundToInt()
+        val stackPx = GlassBarCollapsePolicy.lerp(
+            (expandedStackDp + bottomGapDp) * density,
+            collapsedStackPx.toFloat(),
             GlassBarCollapsePolicy.progress(collapse),
         )
-        return ((stackDp + bottomGapDp) * density).toInt() + bottomInset
+        return stackPx.toInt() + bottomInset
     }
 }

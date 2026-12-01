@@ -62,10 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.catalog.components.LiquidBottomTab
-import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import dev.amenhancer.backdrop.traceBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
 import io.github.neoruaa.glasmio.glass.render.effects.blur
@@ -217,7 +214,7 @@ fun GlassNavigation(
                 val tabContent: @Composable androidx.compose.foundation.layout.RowScope.(Int, Float, Boolean) -> Unit =
                     { contentIndex, weight, refraction ->
                         val tab = inCapsule[contentIndex]
-                        LiquidBottomTab(
+                        GlassNavigationTab(
                             shape = GlassCollapseShapes.capsule(collapseProgress != null),
                             // A faded tab row must stop navigating: `alpha(0f)` hides a subtree
                             // without disabling it, so an invisible cell could absorb a tap.
@@ -243,7 +240,7 @@ fun GlassNavigation(
                             }
                         }
                     }
-                LiquidBottomTabs(
+                GlassNavigationTabs(
                     selectedTabIndex = selection,
                     // The drag path navigates too, so it takes the same gate as the tap path.
                     onTabSelected = { i ->
@@ -401,16 +398,15 @@ private fun BoxScope.DetachedSearchControl(
     val interactive by remember {
         derivedStateOf { GlassBarCollapsePolicy.searchInteractive(liveProgress.value()) }
     }
-    val adapter = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
     val containerColor = if (isSystemInDarkTheme()) Color(0xFF121212).copy(alpha = 0.2f)
         else Color(0xFFFAFAFA).copy(alpha = 0.2f)
     val selected = tab.id == selectedId
     val contrast = rememberGlassTextContrast(enabled = adaptiveForeground && !selected && tab.icon != null)
     val materialCapture = if (contrast != null) rememberLayerBackdrop() else null
-    val materialModifier = remember(adapter, panelBlur, containerColor, materialCapture, contrast) {
+    val materialModifier = remember(backdrop, panelBlur, containerColor, materialCapture, contrast) {
         Modifier.sampleGlassMaterial(materialCapture, contrast?.sampleMaterial)
             .drawBackdrop(
-                backdrop = adapter,
+                backdrop = backdrop,
                 shape = { GlassCollapseShapes.capsule(true) },
                 effects = {
                     vibrancy()
@@ -427,8 +423,8 @@ private fun BoxScope.DetachedSearchControl(
         Modifier.align(Alignment.BottomEnd).fillMaxWidth().height(rowHeight),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        val rowWidthPx = with(density) { maxWidth.toPx() }
-        val rowHeightPx = with(density) { rowHeight.toPx() }
+        val rowWidthPx = constraints.maxWidth.toFloat()
+        val rowHeightPx = constraints.maxHeight.toFloat()
         val leadingPx = with(density) { leadingWidth.toPx() }
         val controls = remember(rowWidthPx, rowHeightPx, density, tabsCount, leadingPx,
             collapseReboundScale, expandReboundScale) {

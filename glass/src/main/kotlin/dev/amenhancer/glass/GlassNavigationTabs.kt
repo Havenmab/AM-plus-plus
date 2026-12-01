@@ -13,11 +13,12 @@
  * effect-layer bounds, avoid redundant offscreen clipping, suspend the unused refraction source
  * layout, and accept an optional refraction row that can reuse the visible labels' text layouts.
  * The panel can expose its recorded material for adaptive tab foregrounds.
- * See backdrop/UPSTREAM.md and THIRD_PARTY_NOTICES.md.
+ * See THIRD_PARTY_NOTICES.md.
  */
 
-package com.kyant.backdrop.catalog.components
+package dev.amenhancer.glass
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -73,16 +75,10 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.catalog.utils.DampedDragAnimation
-import com.kyant.backdrop.catalog.utils.InteractiveHighlight
-import dev.amenhancer.glass.GlasmioBackdropAdapter
-import dev.amenhancer.glass.GlassPolicy
-import dev.amenhancer.glass.collapseSize
-import dev.amenhancer.glass.collapseAlpha
-import dev.amenhancer.glass.GlassCollapseShapes
-import dev.amenhancer.glass.sampleGlassMaterial
-import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
+import io.github.neoruaa.glasmio.glass.DampedDragAnimation
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.PressHighlightRenderer
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
@@ -101,7 +97,7 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 @Composable
-fun LiquidBottomTabs(
+internal fun GlassNavigationTabs(
     selectedTabIndex: () -> Int,
     onTabSelected: (index: Int) -> Unit,
     backdrop: Backdrop,
@@ -110,13 +106,13 @@ fun LiquidBottomTabs(
     accentOverride: Color = Color.Unspecified,
     onSelectedTabClick: ((Int) -> Unit)? = null,
     isTabEnabled: (Int) -> Boolean = { true },
-    panelHeight: androidx.compose.ui.unit.Dp = 64f.dp,
-    panelBlur: androidx.compose.ui.unit.Dp = GlassPolicy.PANEL_BLUR_DP.dp,
-    leadingWidth: androidx.compose.ui.unit.Dp = 0f.dp,
+    panelHeight: Dp = 64f.dp,
+    panelBlur: Dp = GlassPolicy.PANEL_BLUR_DP.dp,
+    leadingWidth: Dp = 0f.dp,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
     // AM++: opt-in content-hugging cells. The caller supplies one intrinsic content width per tab
     // (its measured label or glyph); null keeps upstream's equal-width tabs for every other caller.
-    tabContentWidths: List<androidx.compose.ui.unit.Dp>? = null,
+    tabContentWidths: List<Dp>? = null,
     // AM++: per-tab icon-only flags, parallel to tabContentWidths. A flagged tab takes the much
     // smaller icon padding so a lone glyph keeps a tight capsule around itself.
     tabIconOnly: List<Boolean>? = null,
@@ -143,7 +139,7 @@ fun LiquidBottomTabs(
     content: @Composable RowScope.(index: Int, weight: Float) -> Unit
 ) {
     // AM++: preserve Apple's reselect action without changing drag/animation behavior.
-    val selectedTabClick = androidx.compose.runtime.rememberUpdatedState(onSelectedTabClick)
+    val selectedTabClick = rememberUpdatedState(onSelectedTabClick)
     val isLightTheme = !isSystemInDarkTheme()
     // AM++: allow the host accent without changing material or animation.
     val accentColor = if (accentOverride != Color.Unspecified) accentOverride else
@@ -153,7 +149,6 @@ fun LiquidBottomTabs(
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.2f)
         else Color(0xFF121212).copy(0.2f)
 
-    val sourceBackdrop = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
     val panelBackdrop = rememberLayerBackdrop()
     val tabsBackdrop = rememberLayerBackdrop()
     val recordTabs = remember(tabsBackdrop) {
@@ -188,14 +183,14 @@ fun LiquidBottomTabs(
     val highlightAnchor = remember { PillCentre() }
     val freeDragBridge = remember { FreeDragBridge() }
 
-    val interactiveHighlight = remember(animationScope, optimizeCollapseRendering) {
+    val interactiveHighlight = remember(animationScope) {
         InteractiveHighlight(
             animationScope = animationScope,
             position = { size, _ -> Offset(highlightAnchor.x(), size.height / 2f) },
-            // Clipped to the capsule the glass draws, so the press glow stays round on the
-            // withdrawn 43dp circle.
-            shape = GlassCollapseShapes.capsule(optimizeCollapseRendering),
         )
+    }
+    val pressLight = remember(interactiveHighlight, optimizeCollapseRendering, isLightTheme) {
+        navigationPressLight(interactiveHighlight, optimizeCollapseRendering, isDark = !isLightTheme)
     }
 
     /**
@@ -210,7 +205,7 @@ fun LiquidBottomTabs(
     val collapseProgressState = rememberUpdatedState(collapseProgress)
     val dragEnabled by remember {
         derivedStateOf {
-            dev.amenhancer.glass.GlassBarCollapsePolicy.dragEnabled(collapseProgressState.value())
+            GlassBarCollapsePolicy.dragEnabled(collapseProgressState.value())
         }
     }
 
@@ -230,8 +225,9 @@ fun LiquidBottomTabs(
         // overshoot stays visible; the clamped value drives alpha and input gating, where a
         // value outside [0, 1] would be invalid.
         val expandedWidthPx = constraints.maxWidth.toFloat()
-        val expandedPanelHeightPx = with(density) { panelHeight.toPx() }
-        val controlPx = with(density) { dev.amenhancer.glass.GlassBarCollapsePolicy.CONTROL_DP.dp.toPx() }
+        val expandedPanelHeightPx = if (optimizeCollapseRendering) constraints.maxHeight.toFloat()
+            else with(density) { panelHeight.toPx() }
+        val controlPx = with(density) { GlassBarCollapsePolicy.CONTROL_DP.dp.roundToPx().toFloat() }
         // AM++: content-hugging cells for the tablet top bar. The caller measures each tab and
         // passes it in; empty keeps upstream's equal cells, which is what the phone bar uses.
         val measuredContent = remember(tabContentWidths, tabIconOnly, density, tabsCount) {
@@ -243,8 +239,8 @@ fun LiquidBottomTabs(
         val contentWeighted = measuredContent.isNotEmpty()
         // AM++: the tablet top bar's measured cells. Only called when the caller supplied content
         // widths; the equal-cell phone path below deliberately keeps upstream's literal expression.
-        fun contentGeometry(widthPx: Float): dev.amenhancer.glass.GlassTabGeometry =
-            dev.amenhancer.glass.GlassTabGeometry(
+        fun contentGeometry(widthPx: Float): GlassTabGeometry =
+            GlassTabGeometry(
                 widthPx, panelInset, leadingPx, tabsCount, measuredContent,
                 textPadding = textPadding,
                 iconPadding = iconPadding,
@@ -254,7 +250,7 @@ fun LiquidBottomTabs(
         // the one the host's native touch hit test calls, so the drawn capsule and the region that
         // answers for it cannot drift apart.
         fun frame(progress: Float): CollapseFrame {
-            val controls = dev.amenhancer.glass.GlassBarCollapseLayout.controls(
+            val controls = GlassBarCollapseLayout.controls(
                 rowWidthPx = expandedWidthPx,
                 rowHeightPx = expandedPanelHeightPx,
                 density = density.density,
@@ -265,20 +261,20 @@ fun LiquidBottomTabs(
                 leadingWidthPx = leadingPx,
             )
             // Cells follow clamped travel; the material alone carries the rebound.
-            val restingWidthPx = dev.amenhancer.glass.GlassBarCollapsePolicy.lerp(
+            val restingWidthPx = GlassBarCollapsePolicy.lerp(
                 expandedWidthPx, controlPx,
-                dev.amenhancer.glass.GlassBarCollapsePolicy.progress(progress),
+                GlassBarCollapsePolicy.progress(progress),
             )
             val collapseDropPx = controls.top - (expandedPanelHeightPx - controls.height) / 2f
-            val expandedContentAlpha = dev.amenhancer.glass.GlassBarCollapsePolicy.expandedContentAlpha(progress)
-            val compactContentAlpha = dev.amenhancer.glass.GlassBarCollapsePolicy.compactContentAlpha(progress)
+            val expandedContentAlpha = GlassBarCollapsePolicy.expandedContentAlpha(progress)
+            val compactContentAlpha = GlassBarCollapsePolicy.compactContentAlpha(progress)
             // AM++: the phone bar keeps upstream's equal-cell expression verbatim (its collapse
             // shape is pinned by PhoneLiquidGlassStructuralRegressionTest); the tablet bar only
             // swaps in the measured cells when its caller supplied them.
             val geometry = if (contentWeighted) {
                 contentGeometry(restingWidthPx)
             } else {
-                dev.amenhancer.glass.GlassTabGeometry(restingWidthPx, panelInset, leadingPx, tabsCount)
+                GlassTabGeometry(restingWidthPx, panelInset, leadingPx, tabsCount)
             }
             return CollapseFrame(progress, controls, restingWidthPx, geometry, collapseDropPx,
                 expandedContentAlpha, compactContentAlpha)
@@ -298,7 +294,7 @@ fun LiquidBottomTabs(
             derivedStateOf {
                 val current = readFrame()
                 CollapseGates(current.expandedAlpha > 0.001f, current.compactAlpha > 0.001f,
-                    dev.amenhancer.glass.GlassBarCollapsePolicy.compactInteractive(current.progress))
+                    GlassBarCollapsePolicy.compactInteractive(current.progress))
             }
         }
 
@@ -322,16 +318,14 @@ fun LiquidBottomTabs(
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                onTap = { selectedTabClick.value?.invoke(currentIndex) },
                 pressedScale = 1.5f,
-                pressedScaleY = 1.45f,
                 // Only the thumb's own gesture may light the highlight. A tap on another tab
                 // selects that tab without lighting the thumb while it settles there.
                 onDragStarted = {
-                    interactiveHighlight.pressAt(Offset.Zero)
+                    interactiveHighlight.startPress(Offset.Zero)
                 },
                 onDragStopped = {
-                    interactiveHighlight.releasePress()
+                    interactiveHighlight.endPress()
                     // The tab value is the pill centre's position along the piecewise-linear centre
                     // map, so its nearest integer is already the nearest tab centre; the content
                     // branch makes that choice explicit instead of assuming equal cells.
@@ -412,18 +406,19 @@ fun LiquidBottomTabs(
         freeDragBridge.tabsCount = tabsCount
         freeDragBridge.isLtr = isLtr
         freeDragBridge.isTabEnabled = isTabEnabled
+        freeDragBridge.onSelectedTabTap = { selectedTabClick.value?.invoke(currentIndex) }
         // A withdrawn capsule must not keep owning the row's touches.
         freeDragBridge.enabled = dragEnabled
         freeDragBridge.onCanceled = {
-            interactiveHighlight.releasePress()
+            if (interactiveHighlight.isPressed) interactiveHighlight.endPress()
         }
 
         val expandedVisible = gates.expandedVisible
         val sampleMaterial = onSampleMaterial.takeIf { expandedVisible || (sampleCompactForeground && gates.compactVisible) }
         val exportedPanel = panelBackdrop.takeIf { expandedVisible || sampleMaterial != null }
-        val panelMaterial = remember(sourceBackdrop, panelBlur, containerColor, dampedDragAnimation,
+        val panelMaterial = remember(backdrop, panelBlur, containerColor, dampedDragAnimation,
             optimizeCollapseRendering, exportedPanel, sampleMaterial) {
-            glassPanelMaterial(sourceBackdrop, panelBlur, containerColor, dampedDragAnimation,
+            glassPanelMaterial(backdrop, panelBlur, containerColor, dampedDragAnimation,
                 optimizeCollapseRendering, exportedPanel, sampleMaterial)
         }
         // Keep the source nodes/layers alive, but do not measure or place their subtree when
@@ -458,16 +453,20 @@ fun LiquidBottomTabs(
             }
         }
 
+        val panelAlignment = if (optimizeCollapseRendering) Alignment.TopStart else Alignment.CenterStart
         Row(
             Modifier
+                .align(panelAlignment)
                 .graphicsLayer {
                     // The capsule is anchored to the row's start edge and only its end edge travels,
                     // so the whole expand rebound shows up on the side facing the mini player.
                     translationX = readPanelOffset()
-                    translationY = readFrame().drop
+                    // Use the same top as the detached search control so both share a bottom edge.
+                    val current = readFrame()
+                    translationY = if (optimizeCollapseRendering) current.controls.top else current.drop
                 }
                 .then(panelMaterial)
-                .then(interactiveHighlight.modifier)
+                .then(pressLight)
                 // Required sizing preserves the outward rebound beyond incoming constraints.
                 // The shared policy bounds it to the gap; GlassHostView provides drawing bleed.
                 .collapseSize(optimizeCollapseRendering, density, required = true,
@@ -489,7 +488,7 @@ fun LiquidBottomTabs(
         }
 
         CompositionLocalProvider(
-            LocalLiquidBottomTabScale provides {
+            LocalNavigationTabScale provides {
                 lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
             }
         ) {
@@ -533,7 +532,7 @@ fun LiquidBottomTabs(
         if (gates.expandedVisible) {
             // Reuse the visible panel's filtered background and record only the accent-colored
             // tab content in the hidden row. The lens samples the host beyond the panel bounds.
-            val selectionBackdrop = rememberCombinedBackdrop(sourceBackdrop, panelBackdrop, tabsBackdrop)
+            val selectionBackdrop = rememberCombinedBackdrop(backdrop, panelBackdrop, tabsBackdrop)
             val thumbMaterial = remember(selectionBackdrop, dampedDragAnimation, isLightTheme,
                 optimizeCollapseRendering) {
                 glassSelectionMaterial(selectionBackdrop, dampedDragAnimation, isLightTheme,
@@ -600,7 +599,8 @@ fun LiquidBottomTabs(
                 gates.compactInteractive
             Box(
                 Modifier
-                    // Share the backplate's CenterStart alignment and bottom-anchoring translation.
+                    .align(panelAlignment)
+                    // Share the backplate's size and bottom-anchoring translation.
                     .collapseSize(optimizeCollapseRendering, density,
                         widthPx = { readFrame().controls.capsuleWidth })
                     .collapseSize(optimizeCollapseRendering, density,
@@ -608,7 +608,10 @@ fun LiquidBottomTabs(
                     .collapseAlpha(optimizeCollapseRendering) { readFrame().compactAlpha }
                     // The same drop the glass circle gets, so the glyph stays locked to it through
                     // the shrink and the rebound.
-                    .graphicsLayer { translationY = readFrame().drop }
+                    .graphicsLayer {
+                        val current = readFrame()
+                        translationY = if (optimizeCollapseRendering) current.controls.top else current.drop
+                    }
                     // Clip before clickable so the indication shares the material's capsule.
                     .clip(GlassCollapseShapes.capsule(optimizeCollapseRendering))
                     .then(
@@ -621,10 +624,40 @@ fun LiquidBottomTabs(
     }
 }
 
+private fun navigationPressLight(
+    highlight: InteractiveHighlight,
+    collapseOutline: Boolean,
+    isDark: Boolean,
+): Modifier {
+    // Glasmio draws the live press light on API 36 and later. The thumb still
+    // refracts and deforms when pressed on earlier versions.
+    if (Build.VERSION.SDK_INT < 36) return Modifier
+    val renderer = PressHighlightRenderer()
+    val shape = GlassCollapseShapes.capsule(collapseOutline)
+    return Modifier.drawWithCache {
+        val outline = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        onDrawWithContent {
+            val glowProgress = highlight.glowProgress
+            if (glowProgress > 0f) {
+                clipPath(outline) {
+                    renderer.draw(
+                        scope = this,
+                        progress = glowProgress,
+                        position = highlight.highlightPosition(size),
+                        isDark = isDark,
+                        dissipationProgress = highlight.dissipationProgress,
+                    )
+                }
+            }
+            drawContent()
+        }
+    }
+}
+
 // The selector samples the exported material inside the same capsule as the visible panel.
 private fun glassPanelMaterial(
-    backdrop: GlasmioBackdrop,
-    panelBlur: androidx.compose.ui.unit.Dp,
+    backdrop: Backdrop,
+    panelBlur: Dp,
     containerColor: Color,
     dampedDragAnimation: DampedDragAnimation,
     collapseOutline: Boolean,
@@ -651,7 +684,7 @@ private fun glassPanelMaterial(
         exportedBackdrop = exportedBackdrop,
         layerBlock = {
             val progress = dampedDragAnimation.pressProgress
-            val scale = dev.amenhancer.glass.GlassPressGeometry.panelScale(size.width, 8.dp.toPx(), progress)
+            val scale = GlassPressGeometry.panelScale(size.width, 8.dp.toPx(), progress)
             scaleX = scale
             scaleY = scale
         },
@@ -660,7 +693,7 @@ private fun glassPanelMaterial(
 }
 
 private fun glassSelectionMaterial(
-    backdrop: GlasmioBackdrop,
+    backdrop: Backdrop,
     dampedDragAnimation: DampedDragAnimation,
     isLightTheme: Boolean,
     collapseOutline: Boolean = false,
@@ -692,7 +725,7 @@ private fun glassSelectionMaterial(
     },
     layerBlock = {
         scaleX = dampedDragAnimation.scaleX
-        scaleY = dampedDragAnimation.scaleY
+        scaleY = dampedDragAnimation.navigationThumbScaleY()
         val velocity = dampedDragAnimation.velocity / 10f * dampedDragAnimation.pressProgress
         scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
         scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
@@ -708,11 +741,17 @@ private fun glassSelectionMaterial(
     }
 )
 
+internal fun DampedDragAnimation.navigationThumbScaleY(): Float {
+    // Keep the Y spring's timing and overshoot while mapping its lift to the shorter axis.
+    val scaleProgress = (scaleY - initialScale) / (pressedScale - initialScale)
+    return lerp(initialScale, 1.45f, scaleProgress)
+}
+
 private data class CollapseFrame(
     val progress: Float,
-    val controls: dev.amenhancer.glass.GlassBarControls,
+    val controls: GlassBarControls,
     val restingWidth: Float,
-    val geometry: dev.amenhancer.glass.GlassTabGeometry,
+    val geometry: GlassTabGeometry,
     val drop: Float,
     val expandedAlpha: Float,
     val compactAlpha: Float,
@@ -732,7 +771,7 @@ private class PillCentre {
     var panelInset: Float = 0f
     var tabWidth: Float = 0f
     /** AM++: the non-collapsing host's geometry, so content cells find their own centre. */
-    var geometry: dev.amenhancer.glass.GlassTabGeometry? = null
+    var geometry: GlassTabGeometry? = null
     var isLtr: Boolean = true
 
     /** AM++: 0 = the light sits on the selected tab's cell, 1 = on the panel's own centre. */
@@ -783,7 +822,7 @@ private class FreeDragBridge {
     var animation: DampedDragAnimation? = null
     var tabWidth: Float = 0f
     /** AM++: the non-collapsing host's geometry; content cells index themselves, not a scalar. */
-    var geometry: dev.amenhancer.glass.GlassTabGeometry? = null
+    var geometry: GlassTabGeometry? = null
     var panelWidth: Float = 0f
     var panelInset: Float = 0f
     var panelOffset: Float = 0f
@@ -792,6 +831,7 @@ private class FreeDragBridge {
     /** AM++: false once the capsule has withdrawn, so it cannot keep owning the row. */
     var enabled: Boolean = true
     var isTabEnabled: (Int) -> Boolean = { true }
+    var onSelectedTabTap: () -> Unit = {}
     var onCanceled: () -> Unit = {}
 
     val modifier: Modifier = Modifier.pointerInput(this) {
@@ -897,10 +937,9 @@ private class FreeDragBridge {
                         damped.animateToValue(originalIndex.toFloat())
                     } else {
                         damped.onDragStopped.invoke(damped)
-                        // The thumb's own gesture reports a tap the same way: a hold that never moved
-                        // beyond the touch slop is the finger pressing and lifting in place.
+                        // A hold within touch slop reselects the tab unless the drag changed fingers.
                         if (tapEligible && traveled <= viewConfiguration.touchSlop) {
-                            damped.onTap?.invoke()
+                            onSelectedTabTap()
                         }
                     }
                 } finally {

@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * AM++: the tablet top bar's content-hugging geometry lived only in the Compose wiring, so a
- * wholesale upstream sync of LiquidBottomTab / LiquidBottomTabs / GlassNavigation silently dropped
+ * wholesale upstream sync of GlassNavigationTab / GlassNavigationTabs / GlassNavigation silently dropped
  * it while every pure-geometry test kept passing. This pins the wiring itself: the renderer must
  * measure the labels, derive the drawn capsule width from the same rule as the cells, and hand
  * per-cell weights into the row. It is a source-structure test, like the app module's liquid-glass
@@ -36,14 +36,14 @@ class GlassTabletTopBarWiringTest {
     }
 
     @Test fun tabRowHonoursTheMeasuredCellWidths() {
-        val tabs = source("com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt")
-        assertTrue(tabs.contains("tabContentWidths: List<androidx.compose.ui.unit.Dp>? = null"))
+        val tabs = source("dev/amenhancer/glass/GlassNavigationTabs.kt")
+        assertTrue(tabs.contains("tabContentWidths: List<Dp>? = null"))
         assertTrue(tabs.contains("tabIconOnly: List<Boolean>? = null"))
         assertTrue(tabs.contains("content: @Composable RowScope.(index: Int, weight: Float) -> Unit"))
         assertTrue(tabs.contains("geometry.cellWeight(index)"))
         assertTrue(tabs.contains("pillTranslation("))
         assertTrue(tabs.contains("pillWidthAt("))
-        val tab = source("com/kyant/backdrop/catalog/components/LiquidBottomTab.kt")
+        val tab = source("dev/amenhancer/glass/GlassNavigationTab.kt")
         assertTrue(tab.contains("weight: Float = 1f"))
         assertTrue(tab.contains(".weight(weight)"))
     }

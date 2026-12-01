@@ -1,5 +1,7 @@
 package dev.amenhancer.glass
 
+import kotlin.math.roundToInt
+
 /**
  * The collapsed row's control geometry in pixels: [height] is the band both controls share and
  * [top] is where that band starts inside the row box they were measured for.
@@ -36,10 +38,10 @@ object GlassBarCollapseLayout {
         expandReboundScale: Float = 1f,
         leadingWidthPx: Float = 0f,
     ): GlassBarControls {
-        val controlPx = GlassBarCollapsePolicy.CONTROL_DP * density
+        val controlPx = (GlassBarCollapsePolicy.CONTROL_DP * density).roundToInt().toFloat()
         // The room each control's growing edge has: the gap between it and the mini player.
         val expandRoomPx = GlassBarCollapsePolicy.GAP_DP * density
-        val height = GlassBarCollapsePolicy.capsuleHeight(rowHeightPx, controlPx, progress)
+        val height = GlassBarCollapsePolicy.capsuleHeight(rowHeightPx, controlPx, progress).roundToInt().toFloat()
         val cellWidthPx = GlassTabGeometry(
             rowWidthPx, TAB_INSET_DP * density, leadingWidthPx, tabsCount,
         ).tabWidth

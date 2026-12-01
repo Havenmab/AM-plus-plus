@@ -90,16 +90,27 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## AndroidLiquidGlass / Backdrop
+## Glasmio
 
-Includes Backdrop 2.0.1 and catalog components from Kyant0/AndroidLiquidGlass,
-commit `65ab177e90e5c1d8c62e70cf7755841982da65f6`.
+The liquid glass materials and backdrop sampling use
+`io.github.neoruaa.glasmio:glasmio-glass:0.1.4`. Copyright 2026 NEORUAA and
+Glasmio contributors. Licensed under the Apache License, Version 2.0. The full
+license is packaged as `assets/licenses/Glasmio.txt`. The library includes its
+third-party notices for the AndroidLiquidGlass capture infrastructure, Shapes,
+and other upstream work.
 
-Copyright 2025 Kyant. Licensed under the Apache License, Version 2.0.
-Full license: `backdrop/LICENSE`; also packaged as `assets/licenses/AndroidLiquidGlass.txt`.
-Source provenance and AM++ changes: `backdrop/UPSTREAM.md`.
+Upstream notices and asset attributions are in
+[Glasmio’s third-party notices](https://github.com/NEORUAA/Glasmio/blob/v0.1.4/THIRD_PARTY_NOTICES.md).
 
-Compose Multiplatform 1.12.0 and io.github.kyant0:shapes:1.2.1 are Apache-2.0 dependencies.
+## AndroidLiquidGlass navigation layout and motion
+
+AM++ tab layout and drag interactions are adapted from the AndroidLiquidGlass
+catalog, commit `65ab177e90e5c1d8c62e70cf7755841982da65f6`. AM++ changes include
+host selection and accessibility, variable-width tablet cells, and phone
+scroll collapse. Copyright 2025 Kyant. Licensed under the Apache License,
+Version 2.0. The full license is packaged as `assets/licenses/AndroidLiquidGlass.txt`.
+
+Source: https://github.com/Kyant0/AndroidLiquidGlass/tree/65ab177e90e5c1d8c62e70cf7755841982da65f6
 
 ## Miuix and AndroidX Activity
 

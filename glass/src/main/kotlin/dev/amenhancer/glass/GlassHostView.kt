@@ -27,7 +27,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import dev.amenhancer.backdrop.traceBackdrop
 
 /** Owns only module AndroidX objects. Never reads the host application's AndroidX owners. */
 class GlassHostView(context: Context, bleedDp: Int = 32, traceName: String? = null) : FrameLayout(context) {

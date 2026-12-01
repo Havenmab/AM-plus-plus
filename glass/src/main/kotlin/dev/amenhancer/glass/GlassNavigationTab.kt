@@ -1,4 +1,10 @@
-package com.kyant.backdrop.catalog.components
+/*
+ * Derived from AndroidLiquidGlass, commit 65ab177e90e5c1d8c62e70cf7755841982da65f6,
+ * Apache License 2.0. AM++ adds weighted tablet cells and the selection scale.
+ * See THIRD_PARTY_NOTICES.md.
+ */
+
+package dev.amenhancer.glass
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,29 +17,27 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.kyant.shapes.Capsule
 
-internal val LocalLiquidBottomTabScale =
+internal val LocalNavigationTabScale =
     staticCompositionLocalOf { { 1f } }
 
 @Composable
-fun RowScope.LiquidBottomTab(
+internal fun RowScope.GlassNavigationTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = Capsule(),
+    shape: Shape,
     /**
-     * AM++: the cell's share of the row. Every equal-width caller keeps upstream's literal 1f;
-     * the tablet top bar hands each cell the weight its measured content earned
-     * ([dev.amenhancer.glass.GlassTabGeometry.cellWeight]) so the row can hug its labels.
+     * The cell's share of the row. Equal-width cells use 1f. Tablet top bar weights
+     * come from [GlassTabGeometry.cellWeight] so the row can hug its labels.
      */
     weight: Float = 1f,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val scale = LocalLiquidBottomTabScale.current
+    val scale = LocalNavigationTabScale.current
     Column(
         modifier
             .clip(shape)

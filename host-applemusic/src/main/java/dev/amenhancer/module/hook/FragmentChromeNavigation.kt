@@ -115,7 +115,9 @@ internal class FragmentChromeNavigation(
         return true
     }
 
-    fun refresh() { if (!closed) publish(snapshot()) }
+    fun refresh() {
+        if (!closed && listeners.isNotEmpty()) publish(snapshot())
+    }
     private fun publish(snapshot: NavigationSnapshot) {
         if (snapshot == last) return
         last = snapshot

@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FragmentNativeAlphaLeaseTest {
+    @Test fun `steady glass ownership does not rewrite native alpha each frame`() {
+        var alpha = 1f
+        val writes = mutableListOf<Float>()
+        val lease = FragmentNativeAlphaLease({ alpha }, { alpha = it; writes += it })
+        repeat(5) { lease.hide(true) }
+        lease.hide(false)
+        assertEquals(listOf(0f, 1f), writes)
+    }
+
     @Test fun `native foreground setAlpha one stays suppressed beneath glass`() {
         var alpha = 1f
         val lease = FragmentNativeAlphaLease({ alpha }, { alpha = it })

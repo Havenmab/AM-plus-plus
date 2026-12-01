@@ -16,12 +16,15 @@ class FragmentNativeAlphaLease(private val read: () -> Float, private val write:
     }
     fun hide(value: Boolean) = scale(if (value) 0f else 1f)
     fun scale(value: Float) {
-        observe()
+        val current = read()
+        if (current != last) native = current
         val old = factor
         factor = value
-        if (value != 1f) write(own(native * value))
-        else if (old != 1f) {
-            if (read() == last) write(own(native))
+        if (value != 1f) {
+            val target = own(native * value)
+            if (current != target) write(target)
+        } else if (old != 1f) {
+            if (current == last && current != native) write(own(native))
             last = null
         }
     }

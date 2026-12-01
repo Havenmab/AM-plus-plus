@@ -87,9 +87,13 @@ internal class FragmentPhoneGlassSession(
      * states, and the fade made the collapsed row linger over the player page.
      */
     override fun driveNavFrameExit(progress: Float) {
-        val extent = GlassPolicy.occupiedHeight(density, bottomInset, miniVisible, bottomGapDp, geometry,
-            collapse = collapseProgress())
-        navFrame?.translationY = FragmentPhoneGlassPolicy.navigationExit(progress, extent)
+        val frame = navFrame ?: return
+        val translation = if (progress == 0f) 0f else {
+            val extent = GlassPolicy.occupiedHeight(density, bottomInset, miniVisible, bottomGapDp, geometry,
+                collapse = collapseProgress())
+            FragmentPhoneGlassPolicy.navigationExit(progress, extent)
+        }
+        if (frame.translationY != translation) frame.translationY = translation
     }
     override fun onSlide(progress: Float) {
         if (!progress.isFinite()) return
@@ -100,7 +104,6 @@ internal class FragmentPhoneGlassSession(
     override fun suppressNativeChromeSeams() {
         super.suppressNativeChromeSeams()
         clearNativeBackground(native.find(ChromeResource.MINI_PLAYER_CONTENT))
-        hideSeam(native.find(ChromeResource.NAVIGATION_TABS_DIVIDER))
         native.syncMiniPresentation(miniRoot, miniDropPx())
     }
     override fun onPreDraw(): Boolean {

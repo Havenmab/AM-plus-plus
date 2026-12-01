@@ -94,7 +94,7 @@ class ViewBackdrop(
                         if (sourceRenderer?.invoke(canvas) != true) source.draw(canvas)
                     } finally { node.endRecording(); recording = false }
                 }
-                bottomBand?.let(::recordBottomBand)
+                bottomBand?.let(::updateBottomBand)
                 matrixValues.copyInto(previousMatrix)
                 ready = true
                 observerSnapshot.forEach { it() }
@@ -109,16 +109,22 @@ class ViewBackdrop(
         return true
     }
 
-    private fun recordBottomBand(band: RenderNode) {
+    private fun updateBottomBand(band: RenderNode) {
         val height = minOf(node.height, (BOTTOM_BAND_DP * source.resources.displayMetrics.density).roundToInt())
-        bottomBandTop = node.height - height
-        band.setPosition(0, 0, (node.width + 1) / 2, (height + 1) / 2)
-        // Share one half-resolution GPU layer across the bar, lens and mini-player.
+        val top = node.height - height
+        val bufferWidth = (node.width + 1) / 2
+        val bufferHeight = (height + 1) / 2
+        if (band.hasDisplayList() && bottomBandTop == top && band.width == bufferWidth && band.height == bufferHeight) return
+
+        bottomBandTop = top
+        band.setPosition(0, 0, bufferWidth, bufferHeight)
+        // HWUI propagates damage from the live child node into this compositing layer.
+        // The band's display list only changes when its crop or buffer size changes.
         traceBackdrop("AM++/source/bottomBand") {
             val canvas = band.beginRecording()
             try {
                 canvas.scale(.5f, .5f)
-                canvas.translate(0f, -bottomBandTop.toFloat())
+                canvas.translate(0f, -top.toFloat())
                 canvas.drawRenderNode(node)
             } finally { band.endRecording() }
         }

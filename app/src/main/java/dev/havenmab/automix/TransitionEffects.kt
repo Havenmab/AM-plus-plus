@@ -20,8 +20,8 @@ internal class FilterSweep(private val params: TransitionTypeParams) {
         bWet = ((1.0 - t) * 8).coerceAtMost(1.0)
     }
 
-    fun mix(channel: Int, a: Float, b: Double, gainA: Double, gainB: Double): Double {
-        val aLow = low[channel].process(a.toDouble(), coefficient, highPass = false)
+    fun mix(channel: Int, a: Double, b: Double, gainA: Double, gainB: Double): Double {
+        val aLow = low[channel].process(a, coefficient, highPass = false)
         val bHigh = high[channel].process(b, coefficient, highPass = true)
         return (a * (1.0 - aWet) + aLow * aWet) * gainA + (b * (1.0 - bWet) + bHigh * bWet) * gainB
     }

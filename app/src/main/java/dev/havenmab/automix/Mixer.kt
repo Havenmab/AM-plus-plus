@@ -5,8 +5,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** 离线渲染交叉淡化、低频交接或滤波交接。 */
@@ -48,13 +50,16 @@ object Mixer {
                 bPcmStartSec = bDecodeStartSec, stretchTarget = plan.stretchTarget,
                 transitionMode = plan.transitionMode, splitBass = bassHandoffAt != null,
                 bGainDb = plan.bGainDb, preMixLufs = plan.preMixLufs,
-                harmonicOverlap = plan.harmonicOverlap, transitionType = plan.transitionType, typeParams = plan.typeParams
+                harmonicOverlap = plan.harmonicOverlap, transitionType = plan.transitionType, typeParams = plan.typeParams,
+                crossover = plan.crossover?.let { bassHandoffAt ?: it }, held = plan.held, midTiltDb = plan.midTiltDb,
+                tailRiseAt = plan.tailRiseAt
             )
 
         fun downbeatAlignment(aDownbeats: FloatArray, bDownbeats: FloatArray): DownbeatAlignment {
             // 从各自的源起点向后找重拍，再把延迟换算到同一试听时间轴。
-            val aDown = downbeatsFrom(aDownbeats, plan.transitionStartSec, overlapSec * speed)
-            val bDown = downbeatsFrom(bDownbeats, plan.bSourceStartSec, overlapSec)
+            val aDown = downbeatsFrom(aDownbeats, plan.transitionStartSec, overlapSec * speed, plan.aDownbeatStride,
+                plan.aDownbeatPhase)
+            val bDown = downbeatsFrom(bDownbeats, plan.bSourceStartSec, overlapSec, plan.bDownbeatStride)
             val pairs = List(ALIGNMENT_DOWNBEATS) { index ->
                 DownbeatPair(aDown.getOrNull(index)?.let { leadIn + it / speed },
                     bDown.getOrNull(index)?.let { leadIn + it })
@@ -62,9 +67,9 @@ object Mixer {
             return DownbeatAlignment(pairs, plan.bSourceStartSec)
         }
 
-        private fun downbeatsFrom(times: FloatArray, start: Double, duration: Double): List<Double> =
+        private fun downbeatsFrom(times: FloatArray, start: Double, duration: Double, stride: Int, phase: Int = 0): List<Double> =
             times.asSequence().map { it.toDouble() - start }.filter { it >= 0.0 && it < duration }
-                .distinct().sorted().take(ALIGNMENT_DOWNBEATS).toList()
+                .distinct().sorted().filterIndexed { index, _ -> index % stride == phase }.take(ALIGNMENT_DOWNBEATS).toList()
     }
 
     internal data class DownbeatPair(val aSec: Double?, val bSec: Double?) {
@@ -109,7 +114,11 @@ object Mixer {
         preMixLufs: Double = Double.NEGATIVE_INFINITY,
         harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL,
         transitionType: TransitionType = if (transitionMode == TransitionMode.BRIDGE) TransitionType.BRIDGE else TransitionType.CROSSFADE,
-        typeParams: TransitionTypeParams = TransitionTypeParams()
+        typeParams: TransitionTypeParams = TransitionTypeParams(),
+        crossover: Double? = null,
+        held: Double = 0.0,
+        midTiltDb: Double = 0.0,
+        tailRiseAt: Double = 0.5
     ): ShortArray {
         val sequential = transitionType.sequential
         val speed = if (sequential) 1.0 else aSpeed(tempoRatio, stretchTarget, transitionMode)
@@ -131,10 +140,16 @@ object Mixer {
         val fadeFrames = minOf(transSec * SR, bFrames.toDouble())
         val out = ShortArray(outFrames * 2)
         val bridge = transitionType == TransitionType.BRIDGE
+        val tailRide = transitionType == TransitionType.TAIL_RIDE
+        val curves = crossover?.takeIf { fadeFrames > 0.0 && !sequential }?.let { buildCrossfadeCurves(it, held) }
         val sweep = if (transitionType == TransitionType.FILTER_SWEEP && fadeFrames > 0.0) FilterSweep(typeParams) else null
-        // 原速桥接也遵守远调性的滤波交接，扫频型使用独立的滤波器。
-        val filtered = (transitionType == TransitionType.CROSSFADE || bridge) && harmonicOverlap == HarmonicOverlap.FILTERED
-        val useBassCrossover = !sequential && transitionType != TransitionType.FILTER_SWEEP && !filtered &&
+        val seam = if (curves != null && !tailRide) ThreeBandMixer(
+            curves.crossover, splitBass || bridge || harmonicOverlap == HarmonicOverlap.BASS_HANDOFF, midTiltDb
+        ) else null
+        // 手动构建且未指定交接点的旧计划仍可使用原有滤波、分频接法。
+        val filtered = seam == null && (transitionType == TransitionType.CROSSFADE || bridge) &&
+            harmonicOverlap == HarmonicOverlap.FILTERED
+        val useBassCrossover = curves == null && !tailRide && !sequential && transitionType != TransitionType.FILTER_SWEEP && !filtered &&
             (splitBass || transitionType == TransitionType.BASS_SWAP || harmonicOverlap == HarmonicOverlap.BASS_HANDOFF)
         val filterRamp = if (filtered) minOf(FILTER_RAMP_SEC * SR, fadeFrames / 4.0) else 0.0
         val requestedHandoff = (bassHandoffAt ?: 0.5).coerceIn(0.0, 1.0) * fadeFrames
@@ -154,7 +169,7 @@ object Mixer {
         val bands = if (useBassCrossover) BandMixer() else null
         val filteredBands = if (filterRamp > 0.0) FilteredMixer() else null
         val bGain = amplitudeGain(bGainDb)
-        val loudness = if (preMixLufs.isFinite()) LoudnessControl(SR, preMixLufs) else null
+        val loudness = if (!tailRide && preMixLufs.isFinite()) LoudnessControl(SR, preMixLufs) else null
         val limiter = LookAheadLimiter(SR)
         val cutRamp = (typeParams.cutFadeMs * SR / 1000.0).roundToInt().coerceAtLeast(2)
         var written = 0
@@ -169,8 +184,11 @@ object Mixer {
         for (i in 0 until outFrames) {
             val fadeFrame = i - leadInFrames
             val inTrans = fadeProgress(fadeFrame, highStart, highEnd)
-            val gainA = if (equalPower) cos(inTrans * PI / 2) else 1.0 - inTrans
-            val gainB = if (equalPower) sin(inTrans * PI / 2) else inTrans
+            val progress = fadeProgress(fadeFrame, 0.0, fadeFrames)
+            curves?.progress(progress)
+            val gainA = curves?.a ?: if (equalPower) cos(inTrans * PI / 2) else 1.0 - inTrans
+            val gainB = curves?.b ?: if (equalPower) sin(inTrans * PI / 2) else inTrans
+            val headroom = curves?.headroom(progress) ?: 1.0
 
             val aL = sample(aAudio, aPhase, 0)
             val aR = sample(aAudio, aPhase, 1)
@@ -201,10 +219,22 @@ object Mixer {
                     left = aL * dryGain + bL * inGain + (echo?.left ?: 0.0)
                     right = aR * dryGain + bR * inGain + (echo?.right ?: 0.0)
                 }
+                tailRide -> {
+                    val aGain = if (fadeFrame < fadeFrames) 1.0 else 0.0
+                    val tailGain = tailRideGain(progress, tailRiseAt) * headroom
+                    left = aL * aGain + bL * tailGain
+                    right = aR * aGain + bR * tailGain
+                }
+                seam != null -> {
+                    sweep?.progress(progress)
+                    seam.process(aL, aR, bL, bR, progress, gainA, gainB, sweep)
+                    left = seam.left * headroom
+                    right = seam.right * headroom
+                }
                 sweep != null -> {
-                    sweep.progress((fadeFrame / fadeFrames).coerceIn(0.0, 1.0))
-                    left = sweep.mix(0, aL, bL, gainA, gainB)
-                    right = sweep.mix(1, aR, bR, gainA, gainB)
+                    sweep.progress(progress)
+                    left = sweep.mix(0, aL.toDouble(), bL, gainA, gainB)
+                    right = sweep.mix(1, aR.toDouble(), bR, gainA, gainB)
                 }
                 filteredBands != null -> {
                     // A 的中低频先退出，B 的随后恢复。重叠部分只通过高通。
@@ -230,6 +260,72 @@ object Mixer {
         repeat(limiter.lookAheadFrames) { writeLimited(0.0, 0.0) }
         check(written == out.size) { "限幅器输出采样数与渲染长度不符" }
         return out
+    }
+
+    private class ThreeBandMixer(private val crossover: Double, private val splitBass: Boolean, private val midTiltDb: Double) {
+        private val aLeft = Lr4ThreeBand(SR)
+        private val aRight = Lr4ThreeBand(SR)
+        private val bLeft = Lr4ThreeBand(SR)
+        private val bRight = Lr4ThreeBand(SR)
+        private val lowStart = crossover - 0.06
+        private val lowEnd = crossover + 0.06
+        private val lowFloorPower = amplitudeGain(-48.0) // -24 dB 幅度对应的功率比。
+        private val meterStep = 1.0 - exp(-1.0 / (0.04 * SR))
+        private var aPower = 0.0
+        private var bPower = 0.0
+        private var sharedPower = 0.0
+        var left = 0.0
+            private set
+        var right = 0.0
+            private set
+
+        fun process(
+            aL: Float, aR: Float, bL: Double, bR: Double, progress: Double,
+            gainA: Double, gainB: Double, sweep: FilterSweep?
+        ) {
+            aLeft.process(aL.toDouble())
+            aRight.process(aR.toDouble())
+            bLeft.process(bL)
+            bRight.process(bR)
+
+            var lowA = gainA
+            var lowB = gainB
+            if (splitBass) {
+                val turn = smoothStep(((progress - lowStart) / (lowEnd - lowStart)).coerceIn(0.0, 1.0))
+                lowA = sqrt(1.0 - (1.0 - lowFloorPower) * turn)
+                lowB = sqrt(lowFloorPower + (1.0 - lowFloorPower) * turn)
+                if (progress > lowEnd) lowA *= smoothStep((1.0 - progress) / (1.0 - lowEnd))
+                if (progress < lowStart) lowB *= smoothStep(progress / lowStart)
+                // 两轨同相时移除叠加产生的额外能量，保留单次等功率换手。
+                aPower += meterStep * (aLeft.low * aLeft.low + aRight.low * aRight.low - aPower)
+                bPower += meterStep * (bLeft.low * bLeft.low + bRight.low * bRight.low - bPower)
+                sharedPower += meterStep * (aLeft.low * bLeft.low + aRight.low * bRight.low - sharedPower)
+                val power = lowA * lowA * aPower + lowB * lowB * bPower
+                if (power > 0.0 && sharedPower > 0.0) {
+                    val level = sqrt(power / (power + 2.0 * lowA * lowB * sharedPower))
+                    lowA *= level
+                    lowB *= level
+                }
+            }
+            val highA = gainA * amplitudeGain(-9.0 * ((progress - crossover) / (1.0 - crossover)).coerceAtLeast(0.0))
+            val midB = gainB * amplitudeGain(midTiltDb * (1.0 - progress / crossover).coerceAtLeast(0.0))
+            val aLeftUpper = aLeft.mid * gainA + aLeft.high * highA
+            val bLeftUpper = bLeft.mid * midB + bLeft.high * gainB
+            val aRightUpper = aRight.mid * gainA + aRight.high * highA
+            val bRightUpper = bRight.mid * midB + bRight.high * gainB
+            // 扫频型在中高频额外扫动，低频仍在同一重拍处换手。
+            left = aLeft.low * lowA + bLeft.low * lowB +
+                (sweep?.mix(0, aLeftUpper, bLeftUpper, 1.0, 1.0) ?: (aLeftUpper + bLeftUpper))
+            right = aRight.low * lowA + bRight.low * lowB +
+                (sweep?.mix(1, aRightUpper, bRightUpper, 1.0, 1.0) ?: (aRightUpper + bRightUpper))
+        }
+    }
+
+    private fun tailRideGain(t: Double, riseAt: Double): Double {
+        if (t >= 1.0) return 1.0
+        val quietGain = 0.03162277660168379 // -30 dB
+        return if (t <= riseAt && riseAt > 0.0) quietGain * smoothStep(t / riseAt) else
+            quietGain + (1.0 - quietGain) * smoothStep((t - riseAt) / (1.0 - riseAt))
     }
 
     private class BandMixer {
@@ -289,9 +385,10 @@ object Mixer {
     }
 
     private fun smoothFadeProgress(frame: Int, start: Double, end: Double): Double {
-        val progress = fadeProgress(frame, start, end)
-        return progress * progress * (3.0 - 2.0 * progress)
+        return smoothStep(fadeProgress(frame, start, end))
     }
+
+    private fun smoothStep(t: Double): Double = t * t * (3.0 - 2.0 * t)
 
     private fun sample(pcm: AudioDecoder.Pcm, pos: Double, ch: Int): Float {
         val frames = pcm.frames

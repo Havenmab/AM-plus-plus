@@ -7,6 +7,7 @@ import dev.havenmab.automix.MixPlanner
 import dev.havenmab.automix.Mixer
 import dev.havenmab.automix.RenderIntegrity
 import dev.havenmab.automix.StructureAnalysis
+import dev.havenmab.automix.TempoRelation
 import dev.havenmab.automix.TransitionScorer
 import dev.havenmab.automix.TransitionType
 import dev.havenmab.automix.TransitionTypeParams
@@ -99,22 +100,22 @@ class TransitionLibraryTest {
 
     @Test
     fun scorerChoosesByTempoHarmonyAndAvailableIntro() {
-        val base = TransitionScorer.Features(0.03, 1, false, 0.2, 8.0, 0.5, 2.0)
+        val base = TransitionScorer.Features(0.03, TempoRelation.NEAR, 1, false, 0.2, 8.0, 0.5, 2.0)
         fun choose(features: TransitionScorer.Features) = TransitionScorer.select(features).type
         val close = listOf(choose(base), choose(base.copy(bassRatio = 0.65)))
         val stable = List(20) { it * 0.5 }
         val unstable = List(20) { it * 0.5 + if (it % 2 == 0) 0.0 else 0.1 }
-        val tempo = base.copy(tempoDifference = 0.17, preferBridge = true)
+        val tempo = base.copy(tempoDifference = 0.17, tempoRelation = TempoRelation.DRIFTING)
         val rawSpeed = listOf(
             choose(tempo.copy(beatResidual = TransitionScorer.beatResidual(stable, 0.5))),
             choose(tempo.copy(beatResidual = TransitionScorer.beatResidual(unstable, 0.5))),
-            choose(base.copy(tempoDifference = 0.30, preferBridge = true))
+            choose(base.copy(tempoDifference = 0.30, tempoRelation = TempoRelation.FAR))
         )
         val distant = choose(base.copy(camelotDistance = 4))
         val short = listOf(choose(base.copy(introSec = 1.0)), choose(base.copy(introSec = 0.30)))
         val line = "SCORER similar=$close tempo=$rawSpeed key=$distant shortIntro=$short"
         check(close == listOf(TransitionType.CROSSFADE, TransitionType.BASS_SWAP) &&
-            rawSpeed == listOf(TransitionType.BRIDGE, TransitionType.ECHO_OUT, TransitionType.FILTER_SWEEP) &&
+            rawSpeed == listOf(TransitionType.BRIDGE, TransitionType.ECHO_OUT, TransitionType.HARD_CUT) &&
             distant == TransitionType.FILTER_SWEEP && short == listOf(TransitionType.ECHO_OUT, TransitionType.HARD_CUT)) { line }
         val a = SyntheticFixtures.clickTrack(120.0, 8)
         val b = SyntheticFixtures.clickTrack(120.0, 4)

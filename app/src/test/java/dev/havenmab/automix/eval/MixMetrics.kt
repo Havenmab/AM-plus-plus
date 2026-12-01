@@ -55,12 +55,12 @@ internal object MixMetrics {
         if (plan.transitionType.sequential) return List(ALIGN_COUNT) { null }
         val speed = speedA(plan)
         val leadFrames = (minOf(2.0, plan.transitionStartSec / speed) * RATE).toInt()
-        fun projected(times: FloatArray, start: Double, rate: Double): List<Double> = times
+        fun projected(times: FloatArray, start: Double, rate: Double, stride: Int, phase: Int = 0): List<Double> = times
             .map { (it.toDouble() - start) / rate }
             .filter { it in 0.0..<plan.transitionDurationSec }
-            .sorted().take(ALIGN_COUNT)
-        val a = projected(aDownbeats, plan.transitionStartSec, speed)
-        val b = projected(bDownbeats, plan.bSourceStartSec, 1.0)
+            .sorted().filterIndexed { index, _ -> index % stride == phase }.take(ALIGN_COUNT)
+        val a = projected(aDownbeats, plan.transitionStartSec, speed, plan.aDownbeatStride, plan.aDownbeatPhase)
+        val b = projected(bDownbeats, plan.bSourceStartSec, 1.0, plan.bDownbeatStride)
         val radius = (ALIGN_SEARCH_SEC * RATE).roundToInt()
         fun peakAt(delay: Double?, channel: Int): Int? {
             if (delay == null) return null

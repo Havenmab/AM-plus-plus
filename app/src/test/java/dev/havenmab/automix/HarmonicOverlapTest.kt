@@ -27,16 +27,16 @@ class HarmonicOverlapTest {
         val aMajor = MixFeatures.Key(9, true)
         val cMinor = MixFeatures.Key(0, false)
 
-        check(HarmonicPolicy.between(cMajor, gMajor) == HarmonicPolicy(1, HarmonicOverlap.FULL, 32, false))
-        check(HarmonicPolicy.between(cMajor, dMajor) == HarmonicPolicy(2, HarmonicOverlap.BASS_HANDOFF, 8, true))
-        check(HarmonicPolicy.between(cMajor, aMajor) == HarmonicPolicy(3, HarmonicOverlap.BASS_HANDOFF, 8, true))
-        check(HarmonicPolicy.between(cMajor, cMinor) == HarmonicPolicy(4, HarmonicOverlap.FILTERED, 4, false))
+        check(HarmonicPolicy.between(cMajor, gMajor) == HarmonicPolicy(1, HarmonicOverlap.FULL, KeyRelation.ADJACENT))
+        check(HarmonicPolicy.between(cMajor, dMajor) == HarmonicPolicy(2, HarmonicOverlap.BASS_HANDOFF, KeyRelation.NEUTRAL))
+        check(HarmonicPolicy.between(cMajor, aMajor) == HarmonicPolicy(3, HarmonicOverlap.BASS_HANDOFF, KeyRelation.NEUTRAL))
+        check(HarmonicPolicy.between(cMajor, cMinor) == HarmonicPolicy(4, HarmonicOverlap.FILTERED, KeyRelation.CLASHING))
     }
 
     @Test
     fun keepsEitherUnknownKeyNeutral() {
         val cMajor = MixFeatures.Key(0, true)
-        val neutral = HarmonicPolicy(null, HarmonicOverlap.FULL, 16, false)
+        val neutral = HarmonicPolicy(null, HarmonicOverlap.FULL, KeyRelation.UNKNOWN)
         check(HarmonicPolicy.between(null, cMajor) == neutral)
         check(HarmonicPolicy.between(cMajor, null) == neutral)
     }

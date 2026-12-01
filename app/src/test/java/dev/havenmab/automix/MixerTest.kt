@@ -83,7 +83,7 @@ class MixerTest {
             val search = (frame - rate / 50)..(frame + rate / 50)
             val aPeak = search.maxBy { abs(mix[2 * it].toInt()) }
             val bPeak = search.maxBy { abs(mix[2 * it + 1].toInt()) }
-            check(mix[2 * aPeak] > 1000 && mix[2 * bPeak + 1] > 1000)
+            check(abs(mix[2 * aPeak].toInt()) > 1000 && abs(mix[2 * bPeak + 1].toInt()) > 1000)
             check(abs(aPeak - bPeak) * 1000.0 / rate < 10.0)
         }
     }
@@ -267,7 +267,7 @@ class MixerTest {
         val search = (expected - rate / 20)..(expected + rate / 20)
         val aPeak = search.maxBy { abs(mix[2 * it].toInt()) }
         val bPeak = search.maxBy { abs(mix[2 * it + 1].toInt()) }
-        check(mix[2 * aPeak] > 1000 && mix[2 * bPeak + 1] > 1000)
+        check(abs(mix[2 * aPeak].toInt()) > 1000 && abs(mix[2 * bPeak + 1].toInt()) > 1000)
         val renderedDeltaMs = (aPeak - bPeak) * 1000.0 / rate
         check(abs(renderedDeltaMs) < 10.0) { "渲染后的重拍偏差 $renderedDeltaMs ms" }
         println("${alignment.statusLine()} renderedDelta=${renderedDeltaMs}ms")

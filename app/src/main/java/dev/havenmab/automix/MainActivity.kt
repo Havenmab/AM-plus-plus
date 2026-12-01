@@ -222,8 +222,8 @@ class MainActivity : Activity() {
             MixPlanner.Track(
                 res.bpm, res.beats, res.downbeats, bars, analysis.key, durationSec,
                 MixFeatures.firstAudibleSec(pcm.samples, pcm.channels, range),
-                MixFeatures.rmsWindows(pcm.samples, pcm.channels, range),
-                analysis.loudness, range.startSec, range.endSec, structure = structure
+                analysis.rmsWindows,
+                analysis.loudness, range.startSec, range.endSec, structure = structure, medianRms = analysis.medianRms
             )
         }
         return Track(uri, features, res.ep, vocalPcm, vocal)
@@ -250,7 +250,10 @@ class MainActivity : Activity() {
         val manual = TransitionType.NO_MIX.takeIf { transitionPicker.selectedItemPosition == 1 }
         val plan = MixPlanner.plan(a.features, b.features, matchTempo = tempoSyncBox.isChecked, previousMode = previousMode,
             manualType = manual)
-        if (plan.transitionMode != TransitionMode.CROSSFADE) previousMode = plan.transitionMode
+        when {
+            plan.tempoRelation == TempoRelation.DRIFTING -> previousMode = TransitionMode.BRIDGE
+            plan.tempoRelation.canBeatMatch -> previousMode = TransitionMode.STRETCH
+        }
         transition = Transition(a, b, plan, timing)
         bassBox.isEnabled = plan.transitionType == TransitionType.CROSSFADE && plan.harmonicOverlap == HarmonicOverlap.FULL
         bassBox.isChecked = plan.bassHandoffAt != null
@@ -299,8 +302,9 @@ class MainActivity : Activity() {
         return String.format(
             Locale.ROOT,
             "A 交接 · B 从 %.2f 秒原速读入 · A 速度 ×%.3f\n" +
-                "plan: %s/%s start=%.2fs dur=%.2fs bars=%d vocalB=%s · %s · B 增益 %+.1f dB",
-            plan.bSourceStartSec, plan.tempoRatio, plan.transitionType.name, plan.transitionMode.name, plan.transitionStartSec, plan.transitionDurationSec,
+                "plan: %s/%s/%s start=%.2fs dur=%.2fs bars=%d vocalB=%s · %s · B 增益 %+.1f dB",
+            plan.bSourceStartSec, plan.tempoRatio, plan.transitionType.name, plan.transitionMode.name, plan.tempoRelation.name,
+            plan.transitionStartSec, plan.transitionDurationSec,
             plan.transitionBars, vocalB, plan.harmonicOverlap.name, plan.bGainDb
         )
     }

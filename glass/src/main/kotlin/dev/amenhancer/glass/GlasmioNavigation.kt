@@ -24,6 +24,10 @@ import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.core.glasmioColorScheme
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.lens
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabBar
@@ -162,14 +166,14 @@ fun Modifier.glasmioNavigationMaterial(
     pressProgress: Float = 0f,
 ): Modifier {
     val adapter = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
-    return io.github.neoruaa.glasmio.glass.render.drawBackdrop(
+    return drawBackdrop(
         backdrop = adapter,
         shape = { shape },
         effects = {
-            io.github.neoruaa.glasmio.glass.render.effects.vibrancy()
-            io.github.neoruaa.glasmio.glass.render.effects.blur(blurRadius.toPx())
-            val lens = minOf(lensRadius.toPx(), size.minDimension * 0.375f)
-            io.github.neoruaa.glasmio.glass.render.effects.lens(lens, lens)
+            vibrancy()
+            blur(blurRadius.toPx())
+            val edge = minOf(lensRadius.toPx(), size.minDimension * 0.375f)
+            lens(edge, edge)
         },
         onDrawSurface = { drawRect(surfaceColor) },
         layerBlock = {

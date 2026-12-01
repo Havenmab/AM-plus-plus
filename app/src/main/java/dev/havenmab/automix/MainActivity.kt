@@ -261,10 +261,27 @@ class MainActivity : Activity() {
 
     private fun windowStatus(): String = "特征窗口：A 尾段 / B 前段，各最多 ${MixFeatures.WINDOW_SECONDS}s"
 
-    private fun analysisSummary(a: Track, b: Track, timing: AnalysisTiming.Result, plan: MixPlan?): String =
-        trackSummary("A", a.features) + "\n" + trackSummary("B", b.features) + "\n" + timing.statusLine() +
-            "\n" + beatsSummary(a, b) + "\n" + windowStatus() + (if (plan == null) "\n节拍检测失败" else
-            "\n" + vocalSummary(a, b) + "\n" + cueSummary(a, b) + "\n" + planSummary(plan) + "\n" + plan.reason)
+    private fun analysisSummary(a: Track, b: Track, timing: AnalysisTiming.Result, plan: MixPlan?): String = buildString {
+        appendLine(trackSummary("A", a.features))
+        appendLine(trackSummary("B", b.features))
+        appendLine(timing.statusLine())
+        appendLine(beatsSummary(a, b))
+        appendLine(windowStatus())
+        if (plan == null) {
+            append("节拍检测失败")
+        } else {
+            appendLine(vocalSummary(a, b))
+            appendLine(cueSummary(a, b))
+            appendLine(planSummary(plan))
+            appendLine(alignmentSummary(a, b, Mixer.Preview(plan, b.features.durationSec)))
+            append(plan.reason)
+        }
+    }
+
+    private fun alignmentSummary(a: Track, b: Track, preview: Mixer.Preview): String {
+        val alignment = preview.downbeatAlignment(a.features.downbeats, b.features.downbeats)
+        return alignment.statusLine() + "\n" + alignment.secondStatusLine()
+    }
 
     private fun cueSummary(a: Track, b: Track): String {
         fun times(candidates: List<Double>): String = if (candidates.isEmpty()) "—" else
@@ -320,8 +337,7 @@ class MainActivity : Activity() {
             else -> " · 已手动开启低频交接"
         }
         val preview = Mixer.Preview(plan, tb.features.durationSec)
-        val alignment = preview.downbeatAlignment(ta.features.downbeats, tb.features.downbeats)
-        val status = listOf(planSummary(plan), alignment.statusLine(), alignment.secondStatusLine(),
+        val status = listOf(planSummary(plan), alignmentSummary(ta, tb, preview),
             beatsSummary(ta, tb), vocalSummary(ta, tb))
             .joinToString("\n")
         log.text = "渲染过渡…\n$status"

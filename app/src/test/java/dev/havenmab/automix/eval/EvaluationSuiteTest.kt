@@ -1,10 +1,12 @@
 package dev.havenmab.automix.eval
 
 import dev.havenmab.automix.AudioDecoder
+import dev.havenmab.automix.MixCurve
 import dev.havenmab.automix.MixFeatures
 import dev.havenmab.automix.MixPlan
 import dev.havenmab.automix.MixPlanner
 import dev.havenmab.automix.Mixer
+import dev.havenmab.automix.StretchTarget
 import dev.havenmab.automix.StructureAnalysis
 import dev.havenmab.automix.TransitionMode
 import dev.havenmab.automix.amplitudeGain
@@ -14,6 +16,8 @@ import java.util.Locale
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class EvaluationSuiteTest {
     @Test
@@ -42,7 +46,7 @@ class EvaluationSuiteTest {
         val mixed = render(plan, aSong.pcm, bSong.pcm, separateChannels = true)
         val alignment = MixMetrics.alignError(mixed, a.downbeats, b.downbeats, plan)
         report("E2", "mode=${plan.transitionMode} ratio=${number(plan.tempoRatio, 6)} align=${alignment.formatMs()}",
-            plan.transitionMode == TransitionMode.STRETCH && abs(plan.tempoRatio - 128.0 / 120) <= 1e-9 && alignment.withinTenMs())
+            plan.transitionMode == TransitionMode.STRETCH && abs(plan.tempoRatio - 128.0 / 120) <= 1e-5 && alignment.withinTenMs())
     }
 
     @Test
@@ -128,6 +132,71 @@ class EvaluationSuiteTest {
         val jumps = MixMetrics.findJumps(mixed)
         report("E7", "inputPeak=${number(inputPeak, 6)} peak=${number(peak, 6)} jumps=${jumps.size}",
             inputPeak >= 0.99 && peak <= 0.891 && jumps.isEmpty())
+    }
+
+    @Test
+    fun e8SlowsDrumsWithoutJumpsOrOnsetDrift() {
+        val fill = SyntheticFixtures.closeDrumHits()
+        val speed = 0.92
+        val b = SyntheticFixtures.tone(0.2, 196.0, 0.15)
+        val mixed = Mixer.render(
+            fill.pcm, 0.0, b, 0.0, leadInSec = 0.16, transSec = 0.01, tempoRatio = speed,
+            curve = MixCurve.LINEAR, bassHandoffAt = null, tailSec = 0.05, stretchTarget = StretchTarget.A_ONLY
+        )
+        val source = ShortArray(fill.pcm.samples.size) { (fill.pcm.samples[it] * 32768).roundToInt().toShort() }
+        val sourceJumps = MixMetrics.findJumps(source)
+        val jumps = MixMetrics.findJumps(mixed)
+        val offsets = fill.attacks.map { attack -> attackOffsetMs(source, mixed, attack, speed) }
+        report("E8", "ratio=${number(speed, 2)} sourceJumps=${sourceJumps.size} jumps=${jumps.size} " +
+            "onset=${offsets.formatMs()}",
+            sourceJumps.isEmpty() && jumps.isEmpty() && offsets.all { it != null && abs(it) < 5.0 })
+    }
+
+    private fun attackOffsetMs(source: ShortArray, output: ShortArray, attack: Int, speed: Double): Double? {
+        // 匹配鼓点头部的双声道差分，避免把尾音振幅峰值当作起音。
+        val shape = IntArray(2 * framesAt(0.003)) { i -> source[2 * attack + i] - source[2 * attack + i - 2] }
+        val shapeEnergy = shape.sumOf { it.toDouble() * it }
+        val expected = (attack / speed).roundToInt()
+        val radius = framesAt(0.01)
+        var bestFrame = expected
+        var bestScore = 0.0
+        for (frame in expected - radius..expected + radius) {
+            var energy = 0.0
+            var cross = 0.0
+            for ((i, sample) in shape.withIndex()) {
+                val step = (output[2 * frame + i] - output[2 * frame + i - 2]).toDouble()
+                energy += step * step
+                cross += step * sample
+            }
+            val score = if (energy > 0.0) cross / sqrt(shapeEnergy * energy) else 0.0
+            if (score > bestScore) {
+                bestScore = score
+                bestFrame = frame
+            }
+        }
+        return if (bestScore >= 0.35) (bestFrame - expected) * 1000.0 / RATE else null
+    }
+
+    @Test
+    fun e9FitsTheFirstFourDownbeatsAtFractionalTempo() {
+        val aSong = clickWithBed(130.43, bars = 16, offset = 0.4)
+        val bSong = clickWithBed(120.0, bars = 10, offset = 0.4)
+        // 全曲 BPM 与尾奏不同。中间三拍的测量偏差也使局部中位数略偏，
+        // 四个重拍的真值用于检验拟合能否修正这个速率差。
+        val estimatedBeats = FloatArray(aSong.beats.size) { aSong.beats[it] + (it % 4) * 0.0055f }
+        val a = track(aSong.pcm, 142.0, estimatedBeats, aSong.downbeats).copy(
+            structure = StructureAnalysis.Result(outroStartSec = 6.0)
+        )
+        val b = track(bSong.pcm, 120.0, bSong.beats, bSong.downbeats, introEnd = 8.46).copy(firstAudibleSec = 0.46)
+        val plan = MixPlanner.plan(a, b)
+        val preview = Mixer.Preview(plan, b.durationSec)
+        val predicted = preview.downbeatAlignment(a.downbeats, b.downbeats).pairs.map { it.deltaMs }
+        val mixed = render(plan, aSong.pcm, bSong.pcm, separateChannels = true)
+        val measured = MixMetrics.alignError(mixed, aSong.downbeats, bSong.downbeats, plan)
+        report("E9", "mode=${plan.transitionMode} ratio=${number(plan.tempoRatio, 6)} " +
+            "planned=${predicted.formatMs()} rendered=${measured.formatMs()}",
+            plan.transitionMode == TransitionMode.STRETCH && abs(plan.tempoRatio - 120.0 / 130.43) <= 1e-5 &&
+                predicted.withinTenMs() && measured.withinTenMs())
     }
 
     private fun clickWithBed(bpm: Double, bars: Int, offset: Double): SyntheticFixtures.ClickTrack {

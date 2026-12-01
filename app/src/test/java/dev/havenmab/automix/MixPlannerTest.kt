@@ -102,7 +102,8 @@ class MixPlannerTest {
         for (bpm in listOf(124.0, 129.6, 110.4)) {
             val plan = MixPlanner.plan(a, track(bpm = bpm, key = cMajor))
             check(plan.transitionMode == TransitionMode.STRETCH && plan.stretchTarget == StretchTarget.A_ONLY) { plan }
-            check(plan.tempoRatio in 0.92..1.08 && abs(plan.tempoRatio - bpm / 120.0) < 1e-9) { plan }
+            // 局部拍长由 Float 拍点相减，允许采样精度内的误差。
+            check(abs(plan.tempoRatio - bpm / 120.0) < 1e-5) { plan }
             check("变速同步" in plan.reason) { plan }
         }
     }
@@ -122,7 +123,7 @@ class MixPlannerTest {
             val plan = MixPlanner.plan(a, track(bpm = ratio * a.bpm), previousMode = previous)
             check(plan.transitionMode == expected) { plan }
             check(("处于滞回区" in plan.reason) == (ratio in 1.075..1.085)) { plan }
-            if (expected == TransitionMode.STRETCH) check(abs(plan.tempoRatio - ratio) < 1e-9)
+            if (expected == TransitionMode.STRETCH) check(abs(plan.tempoRatio - ratio) < 1e-5)
             previous = plan.transitionMode
         }
     }
@@ -286,7 +287,7 @@ class MixPlannerTest {
         val b = track(duration = 100.0, key = cMajor)
         val plan = MixPlanner.plan(a, b)
         check(plan.transitionBars in 16..32 && plan.bSourceStartSec == 0.0) { plan }
-        check(abs(plan.tempoRatio - 120.0 / 124.0) < 1e-9)
+        check(abs(plan.tempoRatio - 120.0 / 124.0) < 1e-5)
         check(plan.transitionDurationSec in (8 * 240.0 / a.bpm)..64.0) { plan }
         val originalSpeed = MixPlanner.plan(a, b, matchTempo = false)
         check(originalSpeed.tempoRatio == 1.0 && originalSpeed.stretchTarget == StretchTarget.NONE)

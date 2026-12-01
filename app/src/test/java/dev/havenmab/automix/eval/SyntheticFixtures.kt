@@ -3,6 +3,7 @@ package dev.havenmab.automix.eval
 import dev.havenmab.automix.AudioDecoder
 import dev.havenmab.automix.Mixer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -16,6 +17,7 @@ internal object SyntheticFixtures {
 
     data class TimeSpan(val startSec: Double, val endSec: Double)
     data class ClickTrack(val pcm: AudioDecoder.Pcm, val beats: FloatArray, val downbeats: FloatArray)
+    data class DrumFill(val pcm: AudioDecoder.Pcm, val attacks: IntArray)
     data class Segment(val name: String, val span: TimeSpan)
     data class Song(val pcm: AudioDecoder.Pcm, val segments: List<Segment>)
 
@@ -73,6 +75,47 @@ internal object SyntheticFixtures {
                 0.035 * sin(2 * PI * 196.0 * time)
             kick + hat + pad
         }
+    }
+
+    fun closeDrumHits(): DrumFill {
+        val noise = Random(1336)
+        val kickHz = 45.0 + 35 * noise.nextDouble()
+        val snareLevel = 0.2 + 0.7 * noise.nextDouble()
+        val kickLevel = 0.04 + 0.7 * noise.nextDouble()
+        val hatLevel = 0.02 + 0.5 * noise.nextDouble()
+        val metallicHz = DoubleArray(5) { 2500 + 10000 * noise.nextDouble() }
+        val metallicPhase = DoubleArray(5) { noise.nextDouble() * 2 * PI }
+        val first = noise.nextInt(1500, 3000)
+        val spacing = noise.nextInt(1120, 1700)
+        val attacks = IntArray(3) { first + it * spacing }
+        val snareHz = 500.0 + 7500 * noise.nextDouble()
+        val frames = RATE / 5
+        val samples = FloatArray(2 * frames)
+        var lastNoise = 0.0
+        var olderNoise = 0.0
+        for (frame in 0 until frames) {
+            val time = frame.toDouble() / RATE
+            val sinceAttack = frame - attacks.minBy { abs(it - frame) }
+            val elapsed = sinceAttack.toDouble() / RATE
+            val envelope = if (sinceAttack >= 0) minOf(1.0, sinceAttack / 2.0) * exp(-90 * elapsed) else 0.0
+            val fade = (frame / 200.0).coerceIn(0.0, 1.0) * ((frames - 1 - frame) / 200.0).coerceIn(0.0, 1.0)
+            val hat = 0.45 * noise.nextDouble(-1.0, 1.0) + 0.7 * lastNoise - 0.35 * olderNoise
+            olderNoise = lastNoise
+            lastNoise = hat
+            val snare = envelope * (snareLevel * sin(2 * PI * (snareHz * elapsed + 0.35 * (1 - exp(-140 * elapsed)))) +
+                hatLevel * hat)
+            val kick = envelope * kickLevel * sin(2 * PI * (kickHz * elapsed + 1.5 * (1 - exp(-40 * elapsed))))
+            val metallic = metallicHz.indices.sumOf { sin(2 * PI * metallicHz[it] * time + metallicPhase[it]) } *
+                0.57 / metallicHz.size
+            val bed = 0.2 * sin(2 * PI * 220 * time)
+            samples[2 * frame] = (fade * (bed + metallic + snare + kick)).toFloat()
+            samples[2 * frame + 1] = (fade * (bed + metallic * 0.7 - snare * 0.8 - kick)).toFloat()
+        }
+        // 保留响亮的鼓点，把源信号的最大相邻差限定在检测阈值以内。
+        val step = (2 until samples.size).maxOf { abs(samples[it] - samples[it - 2]) }
+        val scale = minOf(0.499f / step, 0.88f / samples.maxOf { abs(it) })
+        for (i in samples.indices) samples[i] *= scale
+        return DrumFill(stereo(samples), attacks)
     }
 
     fun withSilentIntro(pcm: AudioDecoder.Pcm, seconds: Double): AudioDecoder.Pcm {

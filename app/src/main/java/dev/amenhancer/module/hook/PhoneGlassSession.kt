@@ -6,11 +6,8 @@ import android.content.ContextWrapper
 import android.content.res.Resources
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
-import android.graphics.drawable.Drawable
 import android.os.Build
-import android.text.TextUtils
 import android.view.Gravity
-import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -65,8 +62,6 @@ internal open class PhoneGlassSession(
     private val visibleGlassRect = android.graphics.Rect()
     private val visibleGlassLocation = IntArray(2)
     private val windowLocation = IntArray(2)
-    private val miniLocation = IntArray(2)
-    private val miniParentLocation = IntArray(2)
     private var glassConsumersVisible = false
     private var writingLayerAlpha = false
     protected var navFrame: FrameLayout? = null
@@ -94,7 +89,7 @@ internal open class PhoneGlassSession(
     private var accent by mutableStateOf(Color.Red)
     private var foreground by mutableStateOf(Color.Black)
     private var hostConfiguration by mutableStateOf(Configuration(activity.resources.configuration))
-    private var menuItems = emptyList<NavigationMenuItem>()
+    private var menuKey: List<Any?> = emptyList()
     private val input = NativeButtonInput()
     private var slide = 0f
     private var returningToMini = false
@@ -412,10 +407,8 @@ internal open class PhoneGlassSession(
     }
 
     private fun refreshMenu() {
-        val configuration = activity.resources.configuration
-        val configurationChanged = hostConfiguration != configuration
-        if (configurationChanged) {
-            hostConfiguration = Configuration(configuration)
+        if (hostConfiguration != activity.resources.configuration) {
+            hostConfiguration = Configuration(activity.resources.configuration)
             // A new configuration re-measures every slot, so the collapsed geometry would be
             // computed against a stale width. Return to the expanded bar and start over.
             barCollapse.expand()
@@ -424,21 +417,18 @@ internal open class PhoneGlassSession(
         val snapshot = hostBinding.navigation(nav)
         val menu = snapshot.menu
         val selected = snapshot.selectedId
-        val night = configuration.uiMode and 0x30 == 0x20
+        val night = activity.resources.configuration.uiMode and 0x30 == 0x20
         val fg = if (night) AndroidColor.WHITE else AndroidColor.BLACK
         val accentId = resourceId(ChromeResource.COLOR_PRIMARY)
         val hostAccent = if (accentId != 0) activity.getColor(accentId) else 0xfffa233b.toInt()
-        if (configurationChanged || foreground != Color(fg) || accent != Color(hostAccent) || !matchesMenu(menu)) {
-            menuItems = buildList(menu.size()) {
-                for (index in 0 until menu.size()) {
-                    val item = menu.getItem(index)
-                    if (item.isVisible) add(NavigationMenuItem(item.itemId, item.title?.toString(), item.isEnabled, item.icon))
-                }
-            }
-            tabs = menuItems.map { item ->
-                val icon = item.icon?.constantState?.newDrawable(activity.resources)?.mutate()?.apply { setTint(fg) }
-                    ?: item.icon
-                val resourceName = runCatching { activity.resources.getResourceEntryName(item.id) }.getOrNull()
+        val items = (0 until menu.size()).map(menu::getItem).filter { it.isVisible }
+        val key = items.flatMap { listOf(it.itemId, it.title?.toString(), it.isEnabled, it.icon) } + listOf(night, hostAccent)
+        if (key != menuKey) {
+            menuKey = key
+            tabs = items.map {
+                val icon = it.icon?.constantState?.newDrawable(activity.resources)?.mutate()?.apply { setTint(fg) }
+                    ?: it.icon
+                val resourceName = runCatching { activity.resources.getResourceEntryName(it.itemId) }.getOrNull()
                 val isSearch = resourceName?.contains("search", ignoreCase = true) == true
                 val (symbol, drawableName) = when (resourceName) {
                     // The live Fragment menu uses the navigation model's IDs. Inflated menus
@@ -459,7 +449,7 @@ internal open class PhoneGlassSession(
                         ImageVector.vectorResource(activity.theme, activity.resources, id)
                     }.getOrNull() else null
                 }
-                GlassTab(item.id, item.title.orEmpty(), icon, item.enabled,
+                GlassTab(it.itemId, it.title?.toString().orEmpty(), icon, it.isEnabled,
                     isSearch = isSearch, symbol = symbol, symbolVector = vector)
             }
             foreground = Color(fg)
@@ -470,20 +460,6 @@ internal open class PhoneGlassSession(
             selectedId = selected
         }
     }
-
-    private fun matchesMenu(menu: Menu): Boolean {
-        var visibleIndex = 0
-        for (index in 0 until menu.size()) {
-            val item = menu.getItem(index)
-            if (!item.isVisible) continue
-            val previous = menuItems.getOrNull(visibleIndex++) ?: return false
-            if (item.itemId != previous.id || item.isEnabled != previous.enabled ||
-                !TextUtils.equals(item.title, previous.title) || item.icon != previous.icon) return false
-        }
-        return visibleIndex == menuItems.size
-    }
-
-    private data class NavigationMenuItem(val id: Int, val title: String?, val enabled: Boolean, val icon: Drawable?)
 
     /** Shared animation read by Compose, the native mini, content padding and peek. */
     protected fun collapseProgress(): Float = barCollapse.progress
@@ -524,8 +500,8 @@ internal open class PhoneGlassSession(
             if (activated) {
                 val menuReady = glassMenuReady
                 val navAlpha = if (menuReady) 1f else 0f
-                navGlass?.let { if (it.alpha != navAlpha) it.alpha = navAlpha }
-                navScrim?.let { if (it.alpha != navAlpha) it.alpha = navAlpha }
+                navGlass?.alpha = navAlpha
+                navScrim?.alpha = navAlpha
                 val navGlassRevealed = menuReady && navGlass?.visibility != View.VISIBLE
                 navGlass?.let { glass ->
                     val visibility = if (menuReady) View.VISIBLE else View.GONE
@@ -795,11 +771,11 @@ internal open class PhoneGlassSession(
 
     private fun updateTransition(): Boolean {
         suppressNativeChromeSeams()
-        navFrame?.let { if (it.background != null) it.background = null }
+        navFrame?.background = null
         // Keep Z ordering (also used for touch dispatch); remove only the old
         // rectangular shadow outline, not the navigation view's elevation.
         navFrame?.let { if (it.outlineProvider != null) it.outlineProvider = null }
-        miniRoot?.let { if (it.background != null) it.background = null }
+        miniRoot?.background = null
         val progress = slide.coerceIn(0f, 1f)
         driveNavFrameExit(progress)
         fun blend(start: Float, end: Float): Float {
@@ -808,21 +784,19 @@ internal open class PhoneGlassSession(
         }
         val materialProgress = blend(0f, 0.35f)
         glassExpansion = materialProgress
-        val miniIsVisible = miniVisible
-        val miniAlpha = if (!miniIsVisible && progress == 0f) 0f else 1f - blend(0.35f, 0.6f)
+        val miniAlpha = if (!miniVisible && progress == 0f) 0f else 1f - blend(0.35f, 0.6f)
         val hideTransparentMiniGlass = miniAlpha <= 0f
-        updateMiniForeground(adaptiveForeground && foregroundActive && isCollapsed && miniIsVisible && backdrop?.ready == true)
+        updateMiniForeground(adaptiveForeground && foregroundActive && isCollapsed && miniVisible && backdrop?.ready == true)
         var revivedMiniGlass = false
         miniGlass?.let { glass ->
             if (!hideTransparentMiniGlass) {
                 val sheet = glass.parent as? FrameLayout
                 if (sheet != null && sheet !== miniRoot) {
                     val collapsedHeight = dp(geometry.miniHeightDp)
-                    val nativeMini = miniRoot
-                    if (nativeMini != null && miniIsVisible && progress == 0f) {
-                        nativeMini.getLocationInWindow(miniLocation)
-                        sheet.getLocationInWindow(miniParentLocation)
-                        miniOffsetInSheet = miniLocation[1] - miniParentLocation[1]
+                    if (miniVisible && progress == 0f) {
+                        val miniPosition = IntArray(2).also { miniRoot?.getLocationInWindow(it) }
+                        val sheetPosition = IntArray(2).also(sheet::getLocationInWindow)
+                        miniOffsetInSheet = miniPosition[1] - sheetPosition[1]
                     }
                     // Keep the tablet's original capsule anchor, but stop the
                     // horizontal morph at 80% of the sheet width. This reduces
@@ -857,8 +831,9 @@ internal open class PhoneGlassSession(
             val desired = if (progress == 0f) null else original.outlineProvider
             if (v.outlineProvider !== desired) v.outlineProvider = desired
         }
-        find(ChromeResource.PLAYER_TOP_SHADOW)?.let { applyLayerAlpha(it, materialProgress) }
-        find(ChromeResource.BACKGROUND_LAYERS)?.let { applyLayerAlpha(it, materialProgress) }
+        listOf(ChromeResource.PLAYER_TOP_SHADOW, ChromeResource.BACKGROUND_LAYERS).mapNotNull(::find).forEach { v ->
+            applyLayerAlpha(v, materialProgress)
+        }
         find(ChromeResource.PLAYER_FRAGMENTS_HOST)?.let { v ->
             applyLayerAlpha(v, playerFragmentsAlphaFactor(progress, materialProgress))
         }
@@ -868,10 +843,7 @@ internal open class PhoneGlassSession(
         find(ChromeResource.MOTION_SWITCHER)?.let { v ->
             applyLayerAlpha(v, blend(0.6f, 0.85f))
         }
-        find(ChromeResource.PLAYER_ROOT)?.let { player ->
-            val background = if (materialProgress < 1f) null else states[player]?.background
-            if (player.background !== background) player.background = background
-        }
+        find(ChromeResource.PLAYER_ROOT)?.background = if (materialProgress < 1f) null else states[find(ChromeResource.PLAYER_ROOT)]?.background
         // The flat tablet row is parked offscreen at 60%; the stacked phone row
         // moves under native control, so test its actual window bounds instead.
         val consumerVisible = !(geometry.sideBySide && progress >= 0.6f) &&

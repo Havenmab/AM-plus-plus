@@ -29,22 +29,8 @@ data class GlassGeometry(
 /** Android-free invariants used by both the host bridge and regression tests. */
 object GlassPolicy {
     const val NAV_HEIGHT_DP = 56
-    /**
-     * The tablet top bar overlays the host's own top tab bar and is drawn at this fraction of
-     * the anchor the host reports, because the reference capsule is visibly more compact than
-     * the anchor. The phone bottom bar keeps the full anchor geometry ([GlassNavigationStyle.Stacked]).
-     * Height is a fraction of the anchor height (rounded to whole dp by the renderer), width a
-     * fraction of the anchor width, inset evenly on both sides.
-     */
+    /** Custom-content tablet surface height relative to the native top tab anchor. */
     const val TABLET_NAV_HEIGHT_FRACTION = 0.92f
-    /**
-     * The hard ceiling on the drawn capsule, as a fraction of the anchor width. 1.0 (no inset) is
-     * the widest the capsule may be without overflowing the anchor the host reports. The tablet
-     * bar is no longer always this wide: it is drawn at its content-derived width (see
-     * [TABLET_TAB_PADDING_DP]) and clamped here, so content that does not fit keeps the full-width
-     * fallback geometry rather than overflowing. The phone bottom bar keeps the anchor untouched.
-     */
-    const val TABLET_NAV_WIDTH_FRACTION = 1.0f
     /**
      * AM++: content-hugging tablet cells. A labelled tab's cell is its measured label plus this
      * much padding per side, which lets the capsule wrap its content instead of filling the

@@ -36,8 +36,6 @@ import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton
-import dev.amenhancer.glass.GlassNavigation
-import dev.amenhancer.glass.GlassNavigationStyle
 import dev.amenhancer.glass.GlassTab
 import java.util.IdentityHashMap
 import kotlin.math.roundToInt
@@ -274,9 +272,8 @@ internal class FragmentTabletGlassSession(
                                 root.postInvalidateOnAnimation()
                             }
                         }) {
-                            GlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab,
-                                panelHeight = panelHeight, panelBlur = blurDp.dp,
-                                style = GlassNavigationStyle.TabletLabels, drawerIcon = drawerIcon,
+                            FragmentTabletNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab,
+                                panelHeight = panelHeight, panelBlur = blurDp.dp, drawerIcon = drawerIcon,
                                 drawerDescription = ModuleText.OPEN_SIDEBAR.text(), onDrawer = { safely { this@FragmentTabletGlassSession.surface.navigation.openDrawer() } },
                                 adaptiveForeground = adaptiveForeground)
                         }

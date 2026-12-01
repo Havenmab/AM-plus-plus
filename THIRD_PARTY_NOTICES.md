@@ -92,7 +92,8 @@ SOFTWARE.
 
 ## Glasmio
 
-The liquid glass materials and backdrop sampling use
+The navigation components, liquid glass materials, and backdrop sampling use
+`io.github.neoruaa.glasmio:glasmio-ui:0.1.4` and
 `io.github.neoruaa.glasmio:glasmio-glass:0.1.4`. Copyright 2026 NEORUAA and
 Glasmio contributors. Licensed under the Apache License, Version 2.0. The full
 license is packaged as `assets/licenses/Glasmio.txt`. The library includes its
@@ -102,12 +103,11 @@ and other upstream work.
 Upstream notices and asset attributions are in
 [Glasmio’s third-party notices](https://github.com/NEORUAA/Glasmio/blob/v0.1.4/THIRD_PARTY_NOTICES.md).
 
-## AndroidLiquidGlass navigation layout and motion
+## AndroidLiquidGlass navigation geometry
 
-AM++ tab layout and drag interactions are adapted from the AndroidLiquidGlass
-catalog, commit `65ab177e90e5c1d8c62e70cf7755841982da65f6`. AM++ changes include
-host selection and accessibility, variable-width tablet cells, and phone
-scroll collapse. Copyright 2025 Kyant. Licensed under the Apache License,
+AM++ navigation geometry retains adaptations from the AndroidLiquidGlass
+catalog, commit `65ab177e90e5c1d8c62e70cf7755841982da65f6`.
+Copyright 2025 Kyant. Licensed under the Apache License,
 Version 2.0. The full license is packaged as `assets/licenses/AndroidLiquidGlass.txt`.
 
 Source: https://github.com/Kyant0/AndroidLiquidGlass/tree/65ab177e90e5c1d8c62e70cf7755841982da65f6

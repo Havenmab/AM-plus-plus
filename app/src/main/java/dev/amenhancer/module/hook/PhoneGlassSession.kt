@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.Gravity
-import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -23,9 +22,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -33,16 +34,17 @@ import dev.amenhancer.glass.BottomScrim
 import dev.amenhancer.glass.GlassGeometry
 import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
-import dev.amenhancer.glass.GlassNavigation
 import dev.amenhancer.glass.GlassPolicy
 import dev.amenhancer.glass.GlassTab
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton
+import dev.amenhancer.glass.PhoneGlassNavigation
 import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.config.TargetConfigClient
 import dev.amenhancer.module.model.FeatureHealth
 import dev.amenhancer.module.model.FeatureState
 import dev.amenhancer.module.model.ModuleSettings
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -304,7 +306,7 @@ internal open class PhoneGlassSession(
             }
             val glass = GlassHostView(moduleContext(), traceName = "AM++/nav").also { navGlass = it }
             glass.alpha = 0f
-            glass.content { HostConfiguration { GlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
+            glass.content { HostConfiguration { PhoneGlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
                 // A null progress keeps legacy and tablet navigation in its expanded layout.
                 collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
                 onExpandRequest = barCollapse::expand,
@@ -422,7 +424,23 @@ internal open class PhoneGlassSession(
             tabs = items.map {
                 val icon = it.icon?.constantState?.newDrawable(activity.resources)?.mutate()?.apply { setTint(fg) }
                     ?: it.icon
-                GlassTab(it.itemId, it.title?.toString().orEmpty(), icon, it.isEnabled, isSearch = isSearchItem(it.itemId))
+                val resourceName = runCatching { activity.resources.getResourceEntryName(it.itemId) }.getOrNull()
+                val isSearch = resourceName?.contains("search", ignoreCase = true) == true
+                val (symbol, drawableName) = when (resourceName) {
+                    "home_navigation", "action_listen_now", "action_listen_now_deprecated" -> SfSymbol.HouseFilled to "tabbar_home"
+                    "new_navigation", "action_browse", "action_browse_deprecated" -> SfSymbol.SafariFilled to "ic_uitabbar_browse"
+                    "radio_navigation", "action_multiply_radio", "action_multiply_radio_deprecated" -> SfSymbol.RadioWaves to "ic_uitabbar_radio"
+                    "library_navigation", "action_library", "action_library_deprecated" -> SfSymbol.MusicNoteSquareStackFilled to "ic_uitabbar_library"
+                    else -> if (isSearch) SfSymbol.Search to "ic_uitabbar_search" else null to null
+                }
+                val vector = drawableName?.let { name ->
+                    val id = activity.resources.getIdentifier(name, "drawable", activity.packageName)
+                    if (id != 0) runCatching {
+                        ImageVector.vectorResource(activity.theme, activity.resources, id)
+                    }.getOrNull() else null
+                }
+                GlassTab(it.itemId, it.title?.toString().orEmpty(), icon, it.isEnabled,
+                    isSearch = isSearch, symbol = symbol, symbolVector = vector)
             }
             foreground = Color(fg)
             accent = Color(hostAccent)
@@ -432,16 +450,6 @@ internal open class PhoneGlassSession(
             selectedId = selected
         }
     }
-
-    /**
-     * The legacy host exposes only a [Menu] and its item IDs, so the search destination is
-     * identified from the item's own resource entry name. Unreadable or unmatched names
-     * report false on purpose: the scroll collapse then keeps every tab inside one capsule
-     * instead of detaching a control that cannot be proven to be search.
-     */
-    private fun isSearchItem(itemId: Int): Boolean =
-        runCatching { activity.resources.getResourceEntryName(itemId).contains("search", ignoreCase = true) }
-            .getOrDefault(false)
 
     /** Shared animation read by Compose, the native mini, content padding and peek. */
     protected fun collapseProgress(): Float = barCollapse.progress

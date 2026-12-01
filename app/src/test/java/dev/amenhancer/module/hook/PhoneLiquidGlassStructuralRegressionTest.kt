@@ -299,8 +299,7 @@ class PhoneLiquidGlassStructuralRegressionTest {
         val phone = source("dev/amenhancer/module/hook/FragmentPhoneGlassSession.kt")
         val binding = projectFile("host-applemusic/src/main/java/dev/amenhancer/module/hook/FragmentPhoneChromeBinding.kt")
         val port = source("dev/amenhancer/module/hook/FragmentPhoneChromePort.kt")
-        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
-        val navigation = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigation.kt")
+        val navigation = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/PhoneGlassNavigation.kt")
         val policy = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassBarCollapse.kt")
         val layout = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassBarCollapseLayout.kt")
         val controller = source("dev/amenhancer/module/hook/GlassBarCollapseController.kt")
@@ -333,12 +332,9 @@ class PhoneLiquidGlassStructuralRegressionTest {
         // same capsule functions, on the same raw (unclamped) spring, with the same drop.
         assertTrue(!policy.contains("fun searchScale(p: Float): Float"))
         assertTrue(!navigation.contains("searchScale"))
-        // The two renderers and the host's native touch hit test all take the row's control
-        // geometry from the ONE shared entry point, so the control that is drawn and the region
-        // that answers for it cannot drift apart.
+        // The renderer and native touch hit test share the row's control geometry.
         assertTrue(layout.contains("fun controls("))
         assertTrue(navigation.contains("GlassBarCollapseLayout.controls("))
-        assertTrue(tabs.contains("GlassBarCollapseLayout.controls("))
         assertTrue(regions.contains("GlassBarCollapseLayout.controls("))
         // ...and it must inherit the capsule's REBOUND DISTANCE, not just its curve. The control
         // travels one cell where the capsule travels the whole row, so interpolating its own width
@@ -398,23 +394,6 @@ class PhoneLiquidGlassStructuralRegressionTest {
         assertTrue(policy.contains("val CollapseOvershoot: Float = run {"))
         assertTrue(controller.contains("appearance.miniSinkBounceDp * density"))
         assertTrue(controller.contains("GlassBarCollapseSprings.CollapseOvershoot"))
-        // The collapsed mini player's taps being dead. The tab-drag gesture is a `pointerInput`
-        // on the row box, which is `fillMaxWidth()`; while it is PRESENT the row is a full-width
-        // Compose hit target, and Compose tells the View system the event was handled as soon as a
-        // pointer lands on any pointer-input node — consumed or not. The collapsed mini sinks into
-        // exactly that band, so the overlay swallowed every tap meant for it, while the module's own
-        // Compose controls in the same row kept working because they are in the same view.
-        //
-        // So the node must be ABSENT, not merely idle, whenever the row does not own a drag. The
-        // previous `enabled` flag only made the handler return early, which is why removing the two
-        // consumption seams could not fix it: the event never reached the mini to begin with.
-        assertTrue(tabs.contains("modifier.then(if (dragEnabled) freeDragBridge.modifier else Modifier)"))
-        assertTrue(!tabs.contains("modifier.then(freeDragBridge.modifier)"))
-        // Created once and keyed on the lambda through `rememberUpdatedState`, so the gate reduces
-        // the per-frame spring to one boolean instead of recomposing the row every frame.
-        assertTrue(tabs.contains("val collapseProgressState = rememberUpdatedState(collapseProgress)"))
-        assertTrue(tabs.contains("val dragEnabled by remember {"))
-        assertTrue(tabs.contains("GlassBarCollapsePolicy.dragEnabled(collapseProgressState.value())"))
         // The gate is the same one the policy already defines, so "the row owns a drag" and "the row
         // accepts taps" cannot drift apart.
         assertTrue(policy.contains("fun dragEnabled(p: Float): Boolean = progress(p) < 0.5f"))
@@ -430,21 +409,13 @@ class PhoneLiquidGlassStructuralRegressionTest {
         assertTrue(session.contains("GlassBarTouchRegions.mini(event, barCollapse.progress, miniRoot, miniContent, miniGlass)"))
         // The dip must not become a second writer on the mini's vertical position.
         assertTrue(!session.contains("miniRoot?.translationY ="))
-        // The selection droplet is omitted rather than faded: `Modifier.alpha` sits inside
-        // `drawBackdrop`, so the droplet's own surface and shadow escaped it and left a sliver.
-        assertTrue(tabs.contains("current.expandedAlpha > 0.001f"))
-        assertTrue(tabs.contains("if (gates.expandedVisible) {"))
     }
 
     @Test
-    fun `tints the compact glyph without changing the host drawable tint`() {
+    fun `tints navigation glyphs without changing the host drawable tint`() {
         val navigation = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigation.kt")
-        val iconRenderer = navigation.substringAfter("private fun NavigationIcon(", "")
-        // `GlassTab.icon` is the very drawable the expanded tab row paints. Tinting it in place
-        // recoloured that tab for the rest of the session — it stayed accent-red after expanding
-        // and followed the tab through every later selection, because a Drawable's tint belongs
-        // to the drawable rather than to this composition.
-        assertTrue(navigation.contains("NavigationIcon(glyph?.icon, if (searchLeft) foreground else accent)"))
+        val iconRenderer = navigation.substringAfter("fun NavigationIcon(", "")
+        // The host Drawable can be shared with other controls. Clone it before applying a tint.
         val drawableCopy = iconRenderer.substringAfter("newDrawable(resources)?.mutate()?.apply {", "")
             .substringBefore('}')
         assertTrue(drawableCopy.contains("setTint(tint.toArgb())"))
@@ -452,64 +423,6 @@ class PhoneLiquidGlassStructuralRegressionTest {
         assertTrue(iconRenderer.contains("PorterDuffColorFilter(tint.toArgb(), PorterDuff.Mode.SRC_IN)"))
         assertTrue(iconRenderer.contains("canvas.saveLayer(0f, 0f, size.width, size.height, tintLayer)"))
         assertFalse(iconRenderer.contains(Regex("(?:source|icon)\\??\\.setTint")))
-    }
-
-    @Test
-    fun `the search button carries the accent when it is the selection`() {
-        val navigation = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigation.kt")
-        // The collapsed search button IS the selection when search is the active tab, so it has
-        // to be tinted exactly like the capsule's compact face. Leaving it uncoloured made the
-        // collapsed row look like nothing was selected while the expanded row had clearly shown red.
-        assertTrue(navigation.contains("NavigationIcon(tab.icon, if (selected) accent else contrast?.foreground)"))
-    }
-
-    @Test
-    fun `the collapsed capsule press feedback is a capsule, not the stock ripple`() {
-        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
-        // The compact face is the panel's full bounding SQUARE, so the stock rectangular ripple
-        // drew a square highlight over a round button — and because the box is dropped by
-        // `collapseDropPx` while the ripple is inset from its own bounds, the square also read as
-        // offset from the circle. `clip` must sit before `clickable` so it bounds the indication.
-        assertTrue(tabs.contains(".clip(GlassCollapseShapes.capsule(optimizeCollapseRendering))"))
-        // `clip` must come after the drop and before `clickable`, so it bounds the indication.
-        val clipAt = tabs.indexOf(".clip(GlassCollapseShapes.capsule(optimizeCollapseRendering))")
-        val clickableAt = tabs.indexOf("if (interactive) Modifier.clickable(onClick = onExpandRequest!!)")
-        assertTrue("the clip must precede the clickable it clips", clipAt in 1 until clickableAt)
-
-    }
-
-    @Test
-    fun `the highlight follows the panel into the collapsed circle`() {
-        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
-        // The light was pinned to the selected tab's CELL centre. Collapsed the panel is
-        // a 43dp circle and that cell centre lands near the circle's left edge, so the glow appeared
-        // offset from the button. It now blends to the panel's own centre on the collapse progress.
-        assertTrue(tabs.contains("highlightAnchor.collapse = collapseRaw"))
-        assertTrue(tabs.contains("val centred = panelWidth / 2f"))
-        assertTrue(tabs.contains("val blended = fromStart + (centred - fromStart) * t"))
-        // Clamped, so a stale tabWidth during a menu swap cannot push the light off the glass.
-        assertTrue(tabs.contains("blended.coerceIn(0f, panelWidth)"))
-    }
-
-    @Test
-    fun `the expand rebound is rendered with required sizing`() {
-        val tabs = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassNavigationTabs.kt")
-        // The panel's expanded width IS the row's width, so the outward expand
-        // overshoot asked for a size the box could not offer and the plain size modifiers coerced it
-        // into the incoming constraints — ~8.5dp of travel computed correctly and then silently
-        // dropped at measurement. That is why the backplate appeared to have no rebound while the
-        // smaller selector visibly did.
-        val sizing = projectFile("glass/src/main/kotlin/dev/amenhancer/glass/GlassCollapseModifiers.kt")
-        assertTrue(tabs.contains("collapseSize(optimizeCollapseRendering, density, required = true"))
-        assertTrue(sizing.contains("if (required) target else incoming.constrain(target)"))
-        assertTrue(sizing.contains("layout(child.width, child.height)"))
-        // The tab row is pinned to the RESTING width instead, so the glyphs do not stretch with the
-        // backplate's overshoot: only the backplate should visibly spring.
-        assertTrue(tabs.contains("val restingWidthPx ="))
-        assertTrue(tabs.contains("widthPx = { readFrame().restingWidth - 8f * density.density }"))
-        // ...and the geometry the selector uses is the resting one.
-        assertTrue(tabs.contains("GlassTabGeometry(restingWidthPx, panelInset, leadingPx, tabsCount)"))
-        assertTrue(!tabs.contains("GlassTabGeometry(panelWidthPx, panelInset, leadingPx, tabsCount)"))
     }
 
     @Test

@@ -259,7 +259,12 @@ private fun PhoneNavigationMenu(
                     }
                     Box(
                         Modifier.weight(1f).fillMaxHeight().selectable(
-                            selected = active, enabled = tab.enabled, role = Role.Tab, onClick = { onSelect(tab.id) },
+                            selected = active,
+                            enabled = tab.enabled,
+                            interactionSource = null,
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onSelect(tab.id) },
                         ),
                         contentAlignment = Alignment.Center,
                     ) {

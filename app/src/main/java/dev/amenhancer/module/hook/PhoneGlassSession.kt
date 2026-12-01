@@ -304,7 +304,8 @@ internal open class PhoneGlassSession(
                 scrim.content { HostConfiguration { BottomScrim(bg) } }
                 attachNavigationScrim(frame, scrim)
             }
-            val glass = GlassHostView(moduleContext(), traceName = "AM++/nav").also { navGlass = it }
+            val glass = GlassHostView(moduleContext(), traceName = "AM++/nav", retainTouchStream = true)
+                .also { navGlass = it }
             glass.alpha = 0f
             glass.content { HostConfiguration { PhoneGlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
                 // A null progress keeps legacy and tablet navigation in its expanded layout.
@@ -427,10 +428,16 @@ internal open class PhoneGlassSession(
                 val resourceName = runCatching { activity.resources.getResourceEntryName(it.itemId) }.getOrNull()
                 val isSearch = resourceName?.contains("search", ignoreCase = true) == true
                 val (symbol, drawableName) = when (resourceName) {
-                    "home_navigation", "action_listen_now", "action_listen_now_deprecated" -> SfSymbol.HouseFilled to "tabbar_home"
-                    "new_navigation", "action_browse", "action_browse_deprecated" -> SfSymbol.SafariFilled to "ic_uitabbar_browse"
-                    "radio_navigation", "action_multiply_radio", "action_multiply_radio_deprecated" -> SfSymbol.RadioWaves to "ic_uitabbar_radio"
-                    "library_navigation", "action_library", "action_library_deprecated" -> SfSymbol.MusicNoteSquareStackFilled to "ic_uitabbar_library"
+                    // The live Fragment menu uses the navigation model's IDs. Inflated menus
+                    // use separate action IDs for the same destinations.
+                    "top_level_home_page", "home_navigation", "action_listen_now", "action_listen_now_deprecated" ->
+                        SfSymbol.HouseFilled to "tabbar_home"
+                    "top_level_new_page", "new_navigation", "action_browse", "action_browse_deprecated" ->
+                        SfSymbol.SafariFilled to "ic_uitabbar_browse"
+                    "top_level_radio_page", "radio_navigation", "action_multiply_radio", "action_multiply_radio_deprecated" ->
+                        SfSymbol.RadioWaves to "ic_uitabbar_radio"
+                    "top_level_library_page", "library_navigation", "action_library", "action_library_deprecated" ->
+                        SfSymbol.MusicNoteSquareStackFilled to "ic_uitabbar_library"
                     else -> if (isSearch) SfSymbol.Search to "ic_uitabbar_search" else null to null
                 }
                 val vector = drawableName?.let { name ->

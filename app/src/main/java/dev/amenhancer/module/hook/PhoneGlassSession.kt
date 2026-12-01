@@ -293,7 +293,9 @@ internal open class PhoneGlassSession(
             retryPending = false
             barCollapse.configure(glassSettings, collapseSupported)
             val bg = ViewBackdrop(content, ::scheduleFailure,
-                sourceRenderer = { hostBinding.drawContentBackdrop(content, it) }).also { backdrop = it; it.start() }
+                sourceRenderer = { hostBinding.drawContentBackdrop(content, it) },
+                cacheBottomBand = !geometry.sideBySide,
+            ).also { backdrop = it; it.start() }
             refreshMenu()
             // Bottom fade: blurred, washed-out strip under the tabs, matching the
             // reference apps' gradient bar. Added first so the tabs stay on top.
@@ -308,6 +310,7 @@ internal open class PhoneGlassSession(
                 .also { navGlass = it }
             glass.alpha = 0f
             glass.content { HostConfiguration { PhoneGlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
+                panelHeight = geometry.navHeightDp.dp,
                 // A null progress keeps legacy and tablet navigation in its expanded layout.
                 collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
                 onExpandRequest = barCollapse::expand,
@@ -315,7 +318,7 @@ internal open class PhoneGlassSession(
                 expandReboundScale = barCollapse.appearance.expandReboundScale,
                 adaptiveForeground = adaptiveForeground) } }
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
-            frame.addView(glass, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(GlassPolicy.NAV_HEIGHT_DP), Gravity.TOP).apply {
+            frame.addView(glass, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(geometry.navHeightDp), Gravity.TOP).apply {
                 leftMargin = navSlot[0]; rightMargin = navSlot[1]
             })
             observer = activity.window.decorView.viewTreeObserver.also {
@@ -604,7 +607,7 @@ internal open class PhoneGlassSession(
     protected fun miniDropPx(): Float = barCollapse.miniDropPx(dp(geometry.miniHeightDp).toFloat())
 
     private fun updateGeometry() {
-        val height = dp(GlassPolicy.NAV_HEIGHT_DP + bottomGapDp) + bottomInset
+        val height = geometry.navFrameHeightPx(density, bottomGapDp) + bottomInset
         navFrame?.let { frame ->
             // A generic copy constructor drops the host ConstraintLayout's bottom anchor.
             if (frame.layoutParams.height != height) frame.layoutParams = frame.layoutParams.apply { this.height = height }

@@ -23,9 +23,9 @@ class GlassPolicyTest {
         assertNull(GlassPolicy.selectedIndex(emptyList(), 30))
     }
     @Test fun absentMiniPlayerDoesNotLeavePhantomSpaceAndInsetsArePixels() {
-        assertEquals(168, GlassPolicy.occupiedHeight(2f, 24, false))
-        assertEquals(270, GlassPolicy.occupiedHeight(2f, 24, true))
-        assertEquals(72, GlassPolicy.occupiedHeight(1f, 0, false))
+        assertEquals(180, GlassPolicy.occupiedHeight(2f, 24, false))
+        assertEquals(282, GlassPolicy.occupiedHeight(2f, 24, true))
+        assertEquals(78, GlassPolicy.occupiedHeight(1f, 0, false))
     }
     @Test fun bottomGapOverrideKeepsTheDefaultContract() {
         // The parameter defaults to BOTTOM_DP, so existing callers are unchanged.
@@ -34,9 +34,9 @@ class GlassPolicyTest {
             GlassPolicy.occupiedHeight(2f, 24, false, GlassPolicy.BOTTOM_DP),
         )
         // A larger lift grows the occupied area: the capsule sits higher above the edge.
-        assertEquals(184, GlassPolicy.occupiedHeight(2f, 24, false, bottomGapDp = 24))
-        assertEquals(286, GlassPolicy.occupiedHeight(2f, 24, true, bottomGapDp = 24))
-        assertEquals(56, GlassPolicy.occupiedHeight(1f, 0, false, bottomGapDp = 0))
+        assertEquals(196, GlassPolicy.occupiedHeight(2f, 24, false, bottomGapDp = 24))
+        assertEquals(298, GlassPolicy.occupiedHeight(2f, 24, true, bottomGapDp = 24))
+        assertEquals(62, GlassPolicy.occupiedHeight(1f, 0, false, bottomGapDp = 0))
     }
     @Test fun tabletCellPaddingMatchesTheReferenceLabelGap() {
         // The reference screenshot sits adjacent labels 2 x 18dp = 36dp apart against a ~15.6dp

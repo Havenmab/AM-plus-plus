@@ -68,6 +68,7 @@ fun PhoneGlassNavigation(
     foreground: Color,
     backdrop: Backdrop,
     onSelect: (Int) -> Int,
+    panelHeight: Dp,
     panelBlur: Dp,
     collapseProgress: (() -> Float)? = null,
     onExpandRequest: (() -> Unit)? = null,
@@ -109,7 +110,7 @@ fun PhoneGlassNavigation(
     }
 
     CompositionLocalProvider(LocalGlassColors provides colors, LocalGlassAppearance provides appearance) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(GlassPolicy.NAV_HEIGHT_DP.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(panelHeight)) {
             val rowWidth = constraints.maxWidth
             val rowHeight = constraints.maxHeight
             if (rowWidth <= 1 || rowHeight <= 1) return@BoxWithConstraints
@@ -186,8 +187,8 @@ fun PhoneGlassNavigation(
 }
 
 /**
- * Glasmio centers its morph in a 62 dp row and insets the compact face. Fit that same
- * component into the host's layout so both side controls share the native mini's edges.
+ * Anchor Glasmio's centered morph to the host row so both side controls share the
+ * native mini's edges. At rest the phone row preserves Glasmio's measured proportions.
  */
 private fun Modifier.nativePhoneBarFrame(
     rowHeight: Int,
@@ -203,14 +204,20 @@ private fun Modifier.nativePhoneBarFrame(
             val controls = readControls()
             val progress = readProgress()
             val compactPx = compactSize.toPx()
+            val expandedPx = NavigationBarSurfaceHeight.toPx()
             val sourceWidth = GlassBarCollapsePolicy.lerp(size.width, compactPx, progress).coerceAtLeast(1f)
-            val visualHeight = GlassBarCollapsePolicy.lerp(NavigationBarSurfaceHeight.toPx(), compactPx, progress)
-            val inset = (NavigationBarSurfaceHeight.toPx() - compactPx) / 2f * progress
+            val visualHeight = GlassBarCollapsePolicy.lerp(expandedPx, compactPx, progress)
+            val inset = (expandedPx - compactPx) / 2f * progress
+            val layoutHeight = GlassBarCollapsePolicy.lerp(expandedPx, compactPx, GlassBarCollapsePolicy.progress(progress))
+                .roundToInt()
+            val centeredTop = Alignment.CenterVertically.align(layoutHeight, sourceHeight)
+            val centerOffset = centeredTop - (sourceHeight - layoutHeight) / 2f
             transformOrigin = TransformOrigin(if (direction > 0f) 0f else 1f, .5f)
             scaleX = controls.capsuleWidth.coerceAtLeast(1f) / sourceWidth
-            scaleY = controls.height / visualHeight.coerceAtLeast(1f)
+            scaleY = if (progress == 0f) rowHeight.toFloat() / sourceHeight
+            else controls.height / visualHeight.coerceAtLeast(1f)
             translationX = -direction * inset * scaleX
-            translationY = controls.top + (controls.height - size.height) / 2f
+            translationY = controls.top + (controls.height - size.height) / 2f - centerOffset * scaleY
         }
     }
 }

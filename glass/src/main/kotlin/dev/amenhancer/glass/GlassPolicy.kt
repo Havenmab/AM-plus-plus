@@ -1,6 +1,7 @@
 package dev.amenhancer.glass
 
 import dev.amenhancer.module.model.EnhancementDefaults
+import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import kotlin.math.roundToInt
 
 /** Host layout form carrying the verified liquid-glass seams. Both forms share one build whitelist. */
@@ -12,23 +13,26 @@ enum class GlassHostForm { PhoneStacked, TabletDualPane }
  * miniplayer_height=59dp / mini_player_thumbnail_height=41dp (phone 67/64, 48).
  */
 data class GlassGeometry(
-    val navHeightDp: Int = 56,
+    val navHeightDp: Int = GlassPolicy.NAV_HEIGHT_DP,
     val miniHeightDp: Int = 43,
     val horizontalDp: Int = 16,
     val gapDp: Int = 8,
     /** Side-by-side forms put the mini capsule beside the nav capsule in one row. */
     val sideBySide: Boolean = false,
 ) {
+    fun navFrameHeightPx(density: Float, bottomGapDp: Int): Int =
+        ((navHeightDp + bottomGapDp) * density).roundToInt()
+
     companion object {
         val Phone = GlassGeometry()
         /** Tablet dual-pane row: both capsules share one 56dp row (2026-09-22 sketch). */
-        val Tablet = GlassGeometry(miniHeightDp = 56, sideBySide = true)
+        val Tablet = GlassGeometry(navHeightDp = 56, miniHeightDp = 56, sideBySide = true)
     }
 }
 
 /** Android-free invariants used by both the host bridge and regression tests. */
 object GlassPolicy {
-    const val NAV_HEIGHT_DP = 56
+    val NAV_HEIGHT_DP = NavigationBarSurfaceHeight.value.roundToInt()
     /** Custom-content tablet surface height relative to the native top tab anchor. */
     const val TABLET_NAV_HEIGHT_FRACTION = 0.92f
     /**
@@ -89,15 +93,16 @@ object GlassPolicy {
         geometry: GlassGeometry = GlassGeometry.Phone,
         collapse: Float = 0f,
     ): Int {
-        val expandedStackDp = geometry.navHeightDp +
-            if (miniVisible && !geometry.sideBySide) geometry.miniHeightDp + geometry.gapDp else 0
+        val navFramePx = geometry.navFrameHeightPx(density, bottomGapDp)
+        val expandedStackPx = navFramePx + if (miniVisible && !geometry.sideBySide) {
+            (geometry.miniHeightDp * density).roundToInt() + (geometry.gapDp * density).roundToInt()
+        } else 0
         // The native frame and its bar are rounded separately. The collapsed peek uses the
         // resulting bottom gap and the same rounded height as the two buttons and mini player.
-        val navFramePx = ((geometry.navHeightDp + bottomGapDp) * density).roundToInt()
         val navHeightPx = (geometry.navHeightDp * density).roundToInt()
         val collapsedStackPx = navFramePx - navHeightPx + (GlassBarCollapsePolicy.ROW_DP * density).roundToInt()
         val stackPx = GlassBarCollapsePolicy.lerp(
-            (expandedStackDp + bottomGapDp) * density,
+            expandedStackPx.toFloat(),
             collapsedStackPx.toFloat(),
             GlassBarCollapsePolicy.progress(collapse),
         )

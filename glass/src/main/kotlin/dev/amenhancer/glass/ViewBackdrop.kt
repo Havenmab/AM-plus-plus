@@ -1,6 +1,7 @@
 package dev.amenhancer.glass
 
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.RenderNode
 import android.os.Build
 import android.view.View
@@ -14,6 +15,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Density
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Records the host page for Glasmio. The source must exclude the glass views sampling it. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -22,8 +24,14 @@ class ViewBackdrop(
     private val onFailure: (Throwable) -> Unit,
     /** Return false without drawing when a compatible host recording is unavailable. */
     private val sourceRenderer: ((android.graphics.Canvas) -> Boolean)? = null,
+    cacheBottomBand: Boolean = false,
 ) : Backdrop, AutoCloseable, ViewTreeObserver.OnPreDrawListener {
     private val node = RenderNode("AM++ content backdrop")
+    private val bottomBand = if (cacheBottomBand) RenderNode("AM++ bottom backdrop").apply {
+        setUseCompositingLayer(true, null)
+    } else null
+    private val sampleBounds = RectF()
+    private var bottomBandTop = 0
     private val sourceToWindow = Matrix()
     private val targetToWindow = Matrix()
     private val windowToTarget = Matrix()
@@ -86,6 +94,7 @@ class ViewBackdrop(
                         if (sourceRenderer?.invoke(canvas) != true) source.draw(canvas)
                     } finally { node.endRecording(); recording = false }
                 }
+                bottomBand?.let(::recordBottomBand)
                 matrixValues.copyInto(previousMatrix)
                 ready = true
                 observerSnapshot.forEach { it() }
@@ -98,6 +107,21 @@ class ViewBackdrop(
             return false // Do not expose a discarded background before the host restores its UI.
         }
         return true
+    }
+
+    private fun recordBottomBand(band: RenderNode) {
+        val height = minOf(node.height, (BOTTOM_BAND_DP * source.resources.displayMetrics.density).roundToInt())
+        bottomBandTop = node.height - height
+        band.setPosition(0, 0, (node.width + 1) / 2, (height + 1) / 2)
+        // Share one half-resolution GPU layer across the bar, lens and mini-player.
+        traceBackdrop("AM++/source/bottomBand") {
+            val canvas = band.beginRecording()
+            try {
+                canvas.scale(.5f, .5f)
+                canvas.translate(0f, -bottomBandTop.toFloat())
+                canvas.drawRenderNode(node)
+            } finally { band.endRecording() }
+        }
     }
 
     // Compare with the last recorded matrix so subpixel movement accumulates
@@ -165,10 +189,28 @@ class ViewBackdrop(
         try {
             canvas.concat(windowToTarget)
             canvas.concat(sourceToWindow)
-            canvas.drawRenderNode(node)
+            val band = bottomBand
+            if (band != null && useBottomBand(coordinates, density)) {
+                canvas.clipRect(0, bottomBandTop, node.width, node.height)
+                canvas.translate(0f, bottomBandTop.toFloat())
+                canvas.scale(2f, 2f)
+                canvas.drawRenderNode(band)
+            } else {
+                canvas.drawRenderNode(node)
+            }
         } finally {
             canvas.restoreToCount(save)
         }
+    }
+
+    private fun useBottomBand(coordinates: LayoutCoordinates, density: Density): Boolean {
+        if (bottomBandTop == 0) return true
+        if (!sourceToWindow.invert(windowToSource)) return false
+        sampleBounds.set(0f, 0f, coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
+        targetToWindow.mapRect(sampleBounds)
+        windowToSource.mapRect(sampleBounds)
+        // Glasmio's effect textures include blur and refraction pixels outside the control.
+        return sampleBounds.top - EFFECT_PADDING_DP * density.density >= bottomBandTop
     }
 
     override fun close() {
@@ -179,6 +221,12 @@ class ViewBackdrop(
         sourceObservers.clear()
         observerSnapshot = emptyList()
         node.discardDisplayList()
+        bottomBand?.discardDisplayList()
         ready = false
+    }
+
+    private companion object {
+        const val BOTTOM_BAND_DP = 240f
+        const val EFFECT_PADDING_DP = 64f
     }
 }

@@ -62,8 +62,7 @@ internal class FragmentPhoneGlassSession(
     private fun navigationFrame(): FrameLayout = frame ?: FragmentPhoneMaterialIsland(activity).apply {
         clipChildren = false; clipToPadding = false
         z = checkNotNull(native.find(ChromeResource.BOTTOM_NAVIGATION)).z
-        root.addView(this, native.navigationFrameParams(
-            ((GlassPolicy.NAV_HEIGHT_DP + glassSettings.phoneLiquidGlassBottomGapDp) * density).toInt() + bottomInset))
+        root.addView(this, native.navigationFrameParams(geometry.navFrameHeightPx(density, bottomGapDp) + bottomInset))
         frame = this
     }
     override fun miniMaterialParent(root: FrameLayout): FrameLayout {

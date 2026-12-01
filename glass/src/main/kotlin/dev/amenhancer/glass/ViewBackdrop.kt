@@ -65,6 +65,15 @@ class ViewBackdrop(
         if (ready && !closed) observerSnapshot.forEach { it() }
     }
 
+    /** Use the live Android transform when the host moves the navigation outside Compose layout. */
+    fun forSlidingNavigation(owner: View, isSliding: () -> Boolean): Backdrop = object : Backdrop by this {
+        override fun DrawScope.drawBackdrop(
+            density: Density,
+            coordinates: LayoutCoordinates?,
+            layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        ) = drawHostBackdrop(density, coordinates, owner, isSliding())
+    }
+
     fun start() {
         check(!closed)
         if (observer != null) return
@@ -160,25 +169,47 @@ class ViewBackdrop(
     }
 
     private fun updateSourceMatrix() {
-        sourceToWindow.reset()
-        source.transformMatrixToGlobal(sourceToWindow)
+        updateWindowMatrix(source, sourceToWindow)
+    }
+
+    private fun updateWindowMatrix(view: View, matrix: Matrix) {
+        matrix.reset()
+        view.transformMatrixToGlobal(matrix)
+        val root = view.rootView
         rootMatrix.reset()
-        source.rootView.transformMatrixToGlobal(rootMatrix)
+        root.transformMatrixToGlobal(rootMatrix)
         rootOrigin.fill(0f)
         rootMatrix.mapPoints(rootOrigin)
-        source.rootView.getLocationInWindow(location)
-        sourceToWindow.postTranslate(location[0] - rootOrigin[0], location[1] - rootOrigin[1])
+        root.getLocationInWindow(location)
+        matrix.postTranslate(location[0] - rootOrigin[0], location[1] - rootOrigin[1])
     }
 
     override fun DrawScope.drawBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) = drawHostBackdrop(density, coordinates)
+
+    private fun DrawScope.drawHostBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        owner: View? = null,
+        sliding: Boolean = false,
     ) {
         if (!ready || closed || coordinates == null || !coordinates.isAttached) return
-        val origin = coordinates.localToWindow(Offset.Zero)
-        val x = coordinates.localToWindow(Offset(1f, 0f)) - origin
-        val y = coordinates.localToWindow(Offset(0f, 1f)) - origin
+        val origin: Offset
+        val x: Offset
+        val y: Offset
+        if (owner != null) {
+            if (!owner.isAttachedToWindow) return
+            origin = coordinates.localToRoot(Offset.Zero)
+            x = coordinates.localToRoot(Offset(1f, 0f)) - origin
+            y = coordinates.localToRoot(Offset(0f, 1f)) - origin
+        } else {
+            origin = coordinates.localToWindow(Offset.Zero)
+            x = coordinates.localToWindow(Offset(1f, 0f)) - origin
+            y = coordinates.localToWindow(Offset(0f, 1f)) - origin
+        }
         targetMatrixValues[0] = x.x
         targetMatrixValues[1] = y.x
         targetMatrixValues[2] = origin.x
@@ -186,8 +217,12 @@ class ViewBackdrop(
         targetMatrixValues[4] = y.y
         targetMatrixValues[5] = origin.y
         targetToWindow.setValues(targetMatrixValues)
+        if (owner != null) {
+            // Compose caches the View-to-window transform for the whole animation frame.
+            updateWindowMatrix(owner, windowToTarget)
+            targetToWindow.postConcat(windowToTarget)
+        }
         if (!targetToWindow.invert(windowToTarget)) return
-        // localToWindow already includes the consumer's press deformation.
         val canvas = drawContext.canvas.nativeCanvas
         check(canvas.isHardwareAccelerated) { "ViewBackdrop cannot render into a software canvas" }
         val save = canvas.save()
@@ -195,7 +230,15 @@ class ViewBackdrop(
             canvas.concat(windowToTarget)
             canvas.concat(sourceToWindow)
             val band = bottomBand
-            if (band != null && useBottomBand(coordinates, density)) {
+            if (sliding) {
+                // The bar is partially offscreen during the slide. Keep its optical input
+                // inside the page so the GPU does not shade against an empty texture.
+                if (mapSampleBounds(coordinates)) {
+                    val offset = (sampleBounds.bottom - node.height).coerceIn(0f, sampleBounds.top.coerceAtLeast(0f))
+                    canvas.translate(0f, offset)
+                }
+                canvas.drawRenderNode(node)
+            } else if (band != null && useBottomBand(coordinates, density)) {
                 canvas.clipRect(0, bottomBandTop, node.width, node.height)
                 canvas.translate(0f, bottomBandTop.toFloat())
                 canvas.scale(2f, 2f)
@@ -210,12 +253,16 @@ class ViewBackdrop(
 
     private fun useBottomBand(coordinates: LayoutCoordinates, density: Density): Boolean {
         if (bottomBandTop == 0) return true
+        // Glasmio's effect textures include blur and refraction pixels outside the control.
+        return mapSampleBounds(coordinates) && sampleBounds.top - EFFECT_PADDING_DP * density.density >= bottomBandTop
+    }
+
+    private fun mapSampleBounds(coordinates: LayoutCoordinates): Boolean {
         if (!sourceToWindow.invert(windowToSource)) return false
         sampleBounds.set(0f, 0f, coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
         targetToWindow.mapRect(sampleBounds)
         windowToSource.mapRect(sampleBounds)
-        // Glasmio's effect textures include blur and refraction pixels outside the control.
-        return sampleBounds.top - EFFECT_PADDING_DP * density.density >= bottomBandTop
+        return true
     }
 
     override fun close() {

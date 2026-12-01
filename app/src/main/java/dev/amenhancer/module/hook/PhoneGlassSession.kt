@@ -20,12 +20,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -309,14 +311,23 @@ internal open class PhoneGlassSession(
             val glass = GlassHostView(moduleContext(), traceName = "AM++/nav", retainTouchStream = true)
                 .also { navGlass = it }
             glass.alpha = 0f
-            glass.content { HostConfiguration { PhoneGlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
-                panelHeight = geometry.navHeightDp.dp,
-                // A null progress keeps legacy and tablet navigation in its expanded layout.
-                collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
-                onExpandRequest = barCollapse::expand,
-                collapseReboundScale = barCollapse.appearance.collapseReboundScale,
-                expandReboundScale = barCollapse.appearance.expandReboundScale,
-                adaptiveForeground = adaptiveForeground) } }
+            glass.content {
+                HostConfiguration {
+                    val owner = LocalView.current
+                    val navigationBackdrop = remember(bg, owner) {
+                        if (geometry.sideBySide) bg
+                        else bg.forSlidingNavigation(owner) { frame.translationY != 0f }
+                    }
+                    PhoneGlassNavigation(tabs, selectedId, accent, foreground, navigationBackdrop, ::selectTab,
+                        panelBlur = navBlurDp.dp, panelHeight = geometry.navHeightDp.dp,
+                        // A null progress keeps legacy and tablet navigation in its expanded layout.
+                        collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
+                        onExpandRequest = barCollapse::expand,
+                        collapseReboundScale = barCollapse.appearance.collapseReboundScale,
+                        expandReboundScale = barCollapse.appearance.expandReboundScale,
+                        adaptiveForeground = adaptiveForeground)
+                }
+            }
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
             frame.addView(glass, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(geometry.navHeightDp), Gravity.TOP).apply {
                 leftMargin = navSlot[0]; rightMargin = navSlot[1]
@@ -856,15 +867,9 @@ internal open class PhoneGlassSession(
         // covers the screen. The mini glass stays GONE until the original 60% boundary.
         val prewarmCapture = !consumerVisible && returningToMini && progress in 0.6f..0.85f
         val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture) == true
-        if (returningToMini && navFrame?.translationY != previousNavOffset && backdropConsumerVisible(navGlass)) {
+        if (!geometry.sideBySide && navFrame?.translationY != previousNavOffset && backdropConsumerVisible(navGlass)) {
             // The navigation's inner Compose layers can still contain the offscreen sample.
-            backdrop?.let { capture ->
-                capture.invalidateConsumers()
-                if (progress == 0f) navGlass?.postOnAnimation {
-                    // Compose may have cached the previous window transform earlier in this frame.
-                    runCatching(capture::invalidateConsumers).onFailure(::scheduleFailure)
-                }
-            }
+            backdrop?.invalidateConsumers()
         }
         return revivedMiniGlass || (consumerVisible && captureResumed)
     }

@@ -304,19 +304,20 @@ class MainActivity : Activity() {
         }
         val preview = Mixer.Preview(plan, tb.features.durationSec)
         val alignment = preview.downbeatAlignment(ta.features.downbeats, tb.features.downbeats)
-        val status = listOf(planSummary(plan), alignment.statusLine(), beatsSummary(ta, tb), vocalSummary(ta, tb))
+        val status = listOf(planSummary(plan), alignment.statusLine(), alignment.secondStatusLine(),
+            beatsSummary(ta, tb), vocalSummary(ta, tb))
             .joinToString("\n")
         log.text = "渲染过渡…\n$status"
         io.execute {
             if (revision != playbackRevision) return@execute
             try {
-                val t0 = System.currentTimeMillis()
                 val pcmA = renderPcm(ta, preview.aDecodeStartSec, preview.aDecodeDurationSec)
                 val pcmB = renderPcm(tb, preview.bDecodeStartSec, preview.bDecodeDurationSec)
                 if (revision != playbackRevision) return@execute
                 check(pcmA.frames > 0 && pcmB.frames > 0) { "过渡窗口没有音频" }
                 val mix = preview.render(pcmA, pcmB, handoff)
-                val renderMs = System.currentTimeMillis() - t0
+                val bCoverage = if (pcmB.frames < preview.bRequestedFrames) " bFrames=${pcmB.frames}/${preview.bRequestedFrames}" else ""
+                val integrity = RenderIntegrity.scan(mix).statusLine() + bCoverage
 
                 val at = AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder()
@@ -343,7 +344,7 @@ class MainActivity : Activity() {
                     track = at
                     try {
                         at.play()
-                        log.text = status + String.format("\n渲染 %d ms%s\n%s", renderMs, bassNote, plan.reason)
+                        log.text = "$status\n$integrity\n${plan.reason}$bassNote"
                         val playbackMs = mix.size * 500L / Mixer.SR
                         log.postDelayed({ if (track === at) stopPlayback() }, playbackMs + 200)
                     } catch (t: Throwable) {

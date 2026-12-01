@@ -2,6 +2,7 @@ package dev.havenmab.automix
 
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -11,6 +12,7 @@ import kotlin.math.tan
 object Mixer {
 
     const val SR = 44100
+    internal const val ALIGNMENT_DOWNBEATS = 3
     private const val BRIDGE_HIGH_FADE_SEC = 0.4
     private const val FILTER_RAMP_SEC = 0.2
     private const val FILTERED_OVERLAP_HZ = 3200.0
@@ -28,6 +30,7 @@ object Mixer {
         val aDecodeDurationSec = plan.transitionStartSec - aDecodeStartSec + fadeSec * speed + 0.15
         val bDecodeStartSec = plan.bSourceStartSec
         val bDecodeDurationSec = fadeSec + tailSec
+        val bRequestedFrames = (bDecodeDurationSec * SR).roundToInt()
 
         fun render(a: AudioDecoder.Pcm, b: AudioDecoder.Pcm, bassHandoffAt: Double? = plan.bassHandoffAt): ShortArray =
             Mixer.render(
@@ -41,30 +44,40 @@ object Mixer {
             )
 
         fun downbeatAlignment(aDownbeats: FloatArray, bDownbeats: FloatArray): DownbeatAlignment {
-            // 两边都取过渡内最早实际播放的重拍，统一换算到试听第一帧后的时间。
-            val aDown = firstDownbeat(aDownbeats, plan.transitionStartSec, fadeSec * speed)
-            val bDown = firstDownbeat(bDownbeats, bDecodeStartSec, fadeSec)
-            return DownbeatAlignment(aDown?.let { (it - aLeadStart) / speed }, bDown?.let { leadIn + it - bDecodeStartSec })
+            // 从各自的源起点向后找重拍，再把延迟换算到同一试听时间轴。
+            val aDown = downbeatsFrom(aDownbeats, plan.transitionStartSec, fadeSec * speed)
+            val bDown = downbeatsFrom(bDownbeats, plan.bSourceStartSec, fadeSec)
+            val pairs = List(ALIGNMENT_DOWNBEATS) { index ->
+                DownbeatPair(aDown.getOrNull(index)?.let { leadIn + it / speed },
+                    bDown.getOrNull(index)?.let { leadIn + it })
+            }
+            return DownbeatAlignment(pairs, plan.bSourceStartSec)
         }
 
-        private fun firstDownbeat(times: FloatArray, start: Double, duration: Double): Double? {
-            var nearest = Double.POSITIVE_INFINITY
-            for (time in times) {
-                val seconds = time.toDouble()
-                if (seconds >= start - 1e-9 && seconds < start + duration && seconds < nearest) nearest = seconds
-            }
-            return nearest.takeIf { it.isFinite() }
-        }
+        private fun downbeatsFrom(times: FloatArray, start: Double, duration: Double): List<Double> =
+            times.asSequence().map { it.toDouble() - start }.filter { it >= 0.0 && it < duration }
+                .distinct().sorted().take(ALIGNMENT_DOWNBEATS).toList()
     }
 
-    internal data class DownbeatAlignment(val aDownSec: Double?, val bDownSec: Double?) {
-        val deltaMs: Double? get() = if (aDownSec != null && bDownSec != null) (aDownSec - bDownSec) * 1000 else null
+    internal data class DownbeatPair(val aSec: Double?, val bSec: Double?) {
+        val deltaMs: Double? get() = if (aSec != null && bSec != null) (aSec - bSec) * 1000 else null
+    }
 
+    internal data class DownbeatAlignment(val pairs: List<DownbeatPair>, val bStartSec: Double) {
         fun statusLine(): String {
-            fun seconds(value: Double?) = value?.let { String.format(Locale.ROOT, "%.3fs", it) } ?: "—"
-            val delta = deltaMs?.let { String.format(Locale.ROOT, "%+.2fms", it) } ?: "—"
-            return "align: aDown=${seconds(aDownSec)} bDown=${seconds(bDownSec)} delta=$delta"
+            val (a, b) = pairs[0]
+            return "align: aDown=${seconds(a)} bDown=${seconds(b)} bStart=${seconds(bStartSec)} delta=${delta(pairs[0])}"
         }
+
+        fun secondStatusLine(): String {
+            val (a, b) = pairs[1]
+            return "align2: aBeat=${seconds(a)} bBeat=${seconds(b)} delta2=${delta(pairs[1])}"
+        }
+
+        private fun seconds(value: Double?) = value?.let { String.format(Locale.ROOT, "%.3fs", it) } ?: "—"
+        private fun delta(pair: DownbeatPair) = pair.deltaMs?.let {
+            String.format(Locale.ROOT, "%+.2fms", if (abs(it) < 0.005) 0.0 else it)
+        } ?: "—"
     }
 
     /** aStartSec 是应用对齐偏移前、A 相对解码窗口的试听起点。 */
@@ -89,14 +102,17 @@ object Mixer {
         harmonicOverlap: HarmonicOverlap = HarmonicOverlap.FULL
     ): ShortArray {
         val speed = aSpeed(tempoRatio, stretchTarget, transitionMode)
-        val aAudio = Wsola.stretch(a, 1.0 / speed)
-        val total = leadInSec + transSec + tailSec
-        val outFrames = (total * SR).toInt()
-        val out = ShortArray(outFrames * 2)
-        var aPhase = (aStartSec + alignOffsetSec).coerceAtLeast(0.0) * SR / speed
         var bFrame = ((bSourceStartSec - bPcmStartSec) * SR).roundToInt()
         val leadInFrames = (leadInSec * SR).roundToInt()
-        val fadeFrames = transSec * SR
+        val requestedBFrames = ((transSec + tailSec) * SR).roundToInt()
+        require(requestedBFrames == 0 || bFrame in 0 until b.frames) { "B 的解码窗口不含计划起点" }
+        // B 只从淡入点开始读。解码在曲尾结束时，按实有采样结束试听。
+        val bFrames = if (requestedBFrames > 0) minOf(requestedBFrames, b.frames - bFrame) else 0
+        val outFrames = leadInFrames + bFrames
+        val fadeFrames = minOf(transSec * SR, bFrames.toDouble())
+        val out = ShortArray(outFrames * 2)
+        val aAudio = Wsola.stretch(a, 1.0 / speed)
+        var aPhase = (aStartSec + alignOffsetSec).coerceAtLeast(0.0) * SR / speed
         val bridge = transitionMode == TransitionMode.BRIDGE
         val filtered = harmonicOverlap == HarmonicOverlap.FILTERED
         val useBassCrossover = !filtered && (splitBass || harmonicOverlap == HarmonicOverlap.BASS_HANDOFF)
@@ -142,11 +158,9 @@ object Mixer {
             var bL = 0.0
             var bR = 0.0
             if (fadeFrame >= 0) {
-                if (bFrame in 0 until b.frames) {
-                    val index = bFrame * b.channels
-                    bL = b.samples[index] * bGain
-                    bR = b.samples[index + minOf(1, b.channels - 1)] * bGain
-                }
+                val index = bFrame * b.channels
+                bL = b.samples[index] * bGain
+                bR = b.samples[index + minOf(1, b.channels - 1)] * bGain
                 bFrame++
             }
 
@@ -175,6 +189,7 @@ object Mixer {
         }
         // 取出前视缓冲中的末尾采样，保持原有的输出长度和拍点。
         repeat(limiter.lookAheadFrames) { writeLimited(0.0, 0.0) }
+        check(written == out.size) { "限幅器输出采样数与渲染长度不符" }
         return out
     }
 

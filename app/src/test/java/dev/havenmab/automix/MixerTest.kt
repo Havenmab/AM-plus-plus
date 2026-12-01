@@ -13,6 +13,115 @@ class MixerTest {
     private val rate = Mixer.SR
 
     @Test
+    fun reportsStereoGapsAndSameChannelJumps() {
+        val samples = ShortArray(2 * rate / 20) { if (it % 2 == 0) 20000 else -20000 }
+        val first = rate / 100
+        val second = 2 * first
+        samples.fill(0, 2 * first, 2 * second)
+        samples.fill(0, 2 * (samples.size / 2 - first), samples.size)
+        val report = RenderIntegrity.scan(samples)
+        check(report.gaps == listOf(RenderIntegrity.Gap(first, first), RenderIntegrity.Gap(samples.size / 2 - first, first)))
+        check(report.jumpFrames == listOf(first, second, samples.size / 2 - first))
+        check(report.statusLine() == "render: gaps=2@0.010s(0.010s),0.040s(0.010s) jumps=3@0.010s,0.020s,0.040s")
+    }
+
+    @Test
+    fun continuousEightSecondFadeRecoversAShortBDecodeAtTheCacheBoundary() {
+        val plan = MixPlan(
+            12.0, 0.46, 4, 8.0, 1.08, null, MixCurve.LINEAR, "", StretchTarget.A_ONLY,
+            preMixLufs = -23.0
+        )
+        val preview = Mixer.Preview(plan, 20.0)
+        fun tone(from: Double, seconds: Double, hz: Int): AudioDecoder.Pcm = AudioDecoder.Pcm(
+            FloatArray(2 * (seconds * rate).roundToInt()) { i ->
+                (0.3 * sin(2 * PI * hz * (from + (i / 2).toDouble() / rate))).toFloat()
+            }, rate, 2
+        )
+        val cache = PreviewPcm(0, tone(0.0, 8.4, 611))
+        val a = tone(preview.aDecodeStartSec, preview.aDecodeDurationSec, 439)
+        val b = cache.read(preview.bDecodeStartSec, preview.bDecodeDurationSec) { from, seconds ->
+            tone(from, if (from > 8.0) seconds - 0.1 else seconds, 611)
+        }
+        val mix = preview.render(a, b)
+        val report = RenderIntegrity.scan(mix, minimumGapSec = 0.005)
+        check(report.gaps.isEmpty() && report.jumpFrames.isEmpty()) { report.statusLine() }
+        check(mix.size == 2 * 11 * rate)
+    }
+
+    @Test
+    fun alignsThreeDownbeatsOfTheSameSongAfterTrimmingTheIntro() {
+        val downbeats = floatArrayOf(0.40f, 2.40f, 4.40f, 6.40f, 8.40f, 10.40f, 12.40f, 14.40f, 16.40f,
+            18.40f, 20.52f, 22.56f, 24.56f, 26.56f, 28.56f, 30.56f, 32.56f)
+        val a = MixPlanner.Track(120.0, floatArrayOf(), downbeats, emptyList(), MixFeatures.Key(0, true), 34.0)
+        val b = a.copy(firstAudibleSec = 0.46, structure = StructureAnalysis.Result(introEndSec = 8.5))
+        val plan = MixPlanner.plan(a, b)
+        check(plan.tempoRatio == 1.0 && plan.bSourceStartSec == 0.46) { plan }
+        val preview = Mixer.Preview(plan, b.durationSec)
+        val alignment = preview.downbeatAlignment(downbeats, downbeats)
+        val deltas = alignment.pairs.map { checkNotNull(it.deltaMs) }
+        check(deltas.size == 3 && deltas.all { abs(it) < 10.0 }) { "前三个重拍偏差 $deltas，$plan" }
+        check(alignment.statusLine() == "align: aDown=3.940s bDown=3.940s bStart=0.460s delta=+0.00ms")
+        check(alignment.secondStatusLine() == "align2: aBeat=5.940s bBeat=5.940s delta2=+0.00ms")
+
+        val pulseFrames = downbeats.map { (it.toDouble() * rate).roundToInt() }
+        val source = FloatArray((a.durationSec * rate).roundToInt())
+        pulseFrames.forEach { source[it] = 0.6f }
+        // 同一组源采样分置左右声道，便于在混音缓冲中分别找到两个峰。
+        fun window(start: Double, duration: Double, channel: Int): AudioDecoder.Pcm {
+            val from = (start * rate).roundToInt()
+            val frames = (duration * rate).roundToInt()
+            val samples = FloatArray(2 * frames)
+            for (i in 0 until frames) samples[2 * i + channel] = source[from + i]
+            return AudioDecoder.Pcm(samples, rate, 2)
+        }
+        val mix = preview.render(
+            window(preview.aDecodeStartSec, preview.aDecodeDurationSec, 0),
+            window(preview.bDecodeStartSec, preview.bDecodeDurationSec, 1)
+        )
+        for (pair in alignment.pairs) {
+            val frame = (checkNotNull(pair.bSec) * rate).roundToInt()
+            val search = (frame - rate / 50)..(frame + rate / 50)
+            val aPeak = search.maxBy { abs(mix[2 * it].toInt()) }
+            val bPeak = search.maxBy { abs(mix[2 * it + 1].toInt()) }
+            check(mix[2 * aPeak] > 1000 && mix[2 * bPeak + 1] > 1000)
+            check(abs(aPeak - bPeak) * 1000.0 / rate < 10.0)
+        }
+    }
+
+    @Test
+    fun retriesTheWholeWindowWhenTheUncachedPrefixIsShort() {
+        fun pcm(from: Int, frames: Int) = AudioDecoder.Pcm(FloatArray(frames * 2) { (from + it / 2).toFloat() }, rate, 2)
+        val cache = PreviewPcm(PreviewPcm.frame(0.5), pcm(rate / 2, rate))
+        val reads = mutableListOf<Pair<Double, Double>>()
+        val samples = cache.read(0.0, 1.0) { from, duration ->
+            reads.add(from to duration)
+            pcm(0, if (duration == 0.5) 4 * rate / 10 else rate)
+        }
+        check(reads == listOf(0.0 to 0.5, 0.0 to 1.0))
+        check(samples.samples.contentEquals(pcm(0, rate).samples))
+    }
+
+    @Test
+    fun endsAtTheLastAvailableBFrameWithoutZeroPadding() {
+        val a = mono(FloatArray(rate * 2) { 0.2f })
+        val b = mono(FloatArray(rate / 2) { 0.4f })
+        val mix = Mixer.render(a, 0.0, b, 0.0, 0.1, 0.8, 1.0, MixCurve.LINEAR, null, 0.2)
+        check(mix.size == 2 * (rate / 10 + b.frames))
+        check(RenderIntegrity.scan(mix, minimumGapSec = 0.005).gaps.isEmpty())
+        check(abs(mix.last() / 32767.0 - 0.4) < 0.001)
+    }
+
+    @Test
+    fun rejectsABufferStartingAfterThePlannedBSourceTime() {
+        val a = mono(FloatArray(rate) { 0.2f })
+        val b = mono(FloatArray(rate) { 0.4f })
+        val error = runCatching {
+            Mixer.render(a, 0.0, b, 0.46, 0.0, 0.5, 1.0, MixCurve.LINEAR, null, 0.0, bPcmStartSec = 0.56)
+        }.exceptionOrNull()
+        check(error is IllegalArgumentException && error.message == "B 的解码窗口不含计划起点")
+    }
+
+    @Test
     fun reusesTheDecodedVocalWindowAndReadsOnlyMissingFrames() {
         fun pcm(from: Int, count: Int) = AudioDecoder.Pcm(FloatArray(count * 2) { i ->
             ((from + i / 2) * if (i % 2 == 0) 1 else -1).toFloat()
@@ -140,8 +249,8 @@ class MixerTest {
         check(abs(plan.alignOffsetSec + 0.625 * speed) < 1e-9) { plan }
         val preview = Mixer.Preview(plan, b.durationSec)
         val alignment = preview.downbeatAlignment(aDownbeats, bDownbeats)
-        check(abs(checkNotNull(alignment.deltaMs)) < 10.0) { alignment.statusLine() }
-        check(abs(checkNotNull(alignment.bDownSec) - 2.625) < 1e-9) { alignment.statusLine() }
+        check(abs(checkNotNull(alignment.pairs.first().deltaMs)) < 10.0) { alignment.statusLine() }
+        check(abs(checkNotNull(alignment.pairs.first().bSec) - 2.625) < 1e-9) { alignment.statusLine() }
 
         fun pulses(downbeats: FloatArray, start: Double, duration: Double, channel: Int): AudioDecoder.Pcm {
             val samples = FloatArray((duration * rate).roundToInt() * 2)

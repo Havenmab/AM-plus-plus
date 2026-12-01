@@ -78,7 +78,9 @@ object MixPlanner {
         }
     }
 
-    private data class Alignment(val offset: Double, val starts: List<Double>, val description: String?)
+    private data class Alignment(
+        val offset: Double, val starts: List<Double>, val description: String?, val driftingStarts: Set<Double> = emptySet()
+    )
     private data class Candidate(val start: Double, val seconds: Double, val bars: Int, val offset: Double)
     private data class Selection(val a: Candidate, val bStart: Double, val alignment: String? = null)
     private data class Position(val start: Double, val alignment: Alignment?, val cueDistance: Double)
@@ -178,6 +180,7 @@ object MixPlanner {
             }
             val chosen = positions.sortedWith(compareBy<Position> { beforeLastVocal(it.start) }
                 .thenByDescending { it.alignment != null }
+                .thenBy { it.start in it.alignment?.driftingStarts.orEmpty() }
                 .thenBy { it.cueDistance })
                 .firstOrNull {
                     aRms.isAudible(it.start, sourceSeconds) && aRms.overlaps(bRms, it.start, bStart, seconds, ratio)
@@ -338,15 +341,29 @@ object MixPlanner {
         if (!matchTempo) return Alignment(0.0, beatGrid, null)
 
         fun alignFirst(grid: List<Double>, bGrid: List<Double>, description: String): Alignment? {
-            val bAnchor = bGrid.firstOrNull { it >= bSourceStart && it < bSourceStart + seconds } ?: return null
+            val bAnchors = bGrid.asSequence().filter { it >= bSourceStart && it < bSourceStart + seconds }
+                .take(Mixer.ALIGNMENT_DOWNBEATS).toList()
+            val bAnchor = bAnchors.firstOrNull() ?: return null
             // A 的起点 = A 拍点 - B 的输出延时 × A 的速度。
             val offset = -(bAnchor - bSourceStart) * speed
+            val driftingStarts = mutableSetOf<Double>()
             val starts = grid.mapIndexedNotNull { index, anchor ->
                 val start = anchor + offset
                 // 该锚点须是淡入后遇到的第一个拍点，避免报告对齐了后面的小节。
-                start.takeIf { it >= 0.0 && (index == 0 || grid[index - 1] < it - 1e-9) }
+                if (start < 0.0 || (index > 0 && grid[index - 1] >= start)) return@mapIndexedNotNull null
+                // 首拍吻合时，再排查后两个重拍是否因局部速度变化而错开。
+                for (next in 1 until bAnchors.size) {
+                    val following = grid.getOrNull(index + next)
+                    if (following == null || following >= start + seconds * speed ||
+                        abs((following - anchor) / speed - (bAnchors[next] - bAnchor)) >= 0.010
+                    ) {
+                        driftingStarts.add(start)
+                        break
+                    }
+                }
+                start
             }
-            return if (starts.isEmpty()) null else Alignment(offset, starts, description)
+            return if (starts.isEmpty()) null else Alignment(offset, starts, description, driftingStarts)
         }
 
         val bBeats = b.beats.ifEmpty { b.downbeats }

@@ -353,9 +353,15 @@ class GlassBarCollapsePolicyTest {
         assertEquals(0f, GlassBarCollapsePolicy.collapseDrop(box, Float.NaN, 1f), 0f)
     }
 
-    @Test fun theMiniPlayerBottomAnchorsOntoTheSameLineAsTheButtons() {
-        // The mini is the same height as the buttons now, so it needs no correction at all — and
-        // that is the point: all three share one bottom edge without any per-control arithmetic.
+    @Test fun theMiniPlayerShrinksWithTheScrollCollapse() {
+        assertEquals(43, GlassBarCollapsePolicy.miniHeight(43, 1f, 0f))
+        assertEquals(41, GlassBarCollapsePolicy.miniHeight(43, 1f, 0.5f))
+        assertEquals(39, GlassBarCollapsePolicy.miniHeight(43, 1f, 1f))
+        assertEquals(78, GlassBarCollapsePolicy.miniHeight(86, 2f, 1.05f))
+    }
+
+    @Test fun theMiniPlayerRootBottomAnchorsOntoTheSameLineAsTheButtons() {
+        // The native root occupies the row height. Its visible contents are centered within it.
         assertEquals(0f, GlassBarCollapsePolicy.miniDrop(43f, 43f, 1f), 0f)
         // If the host's mini is ever shorter than the row, the mini drops by the WHOLE difference,
         // not half of it: half would leave its bottom edge floating above the buttons' line, which

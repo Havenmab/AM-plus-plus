@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -45,6 +45,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +54,7 @@ import com.kyant.backdrop.catalog.utils.InteractiveHighlight
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.layout.onGloballyPositioned
 import dev.amenhancer.glass.GlassNavigation
@@ -193,10 +195,14 @@ internal fun FragmentGlassNavigation(
                     scope.launch { press.snapTo(0f) }
                 }
             }
-            .glasmioNavigationMaterial(backdrop, Capsule(), material, blurDp.dp, 24.dp, press.value)
+            .glasmioNavigationMaterial(backdrop, Capsule(), material, blurDp.dp, 24.dp) { press.value }
             .then(highlight.modifier))
-        Box(Modifier.absoluteOffset(x = with(density) { (center.value - width.value / 2).toDp() }, y = 4.dp)
-            .width(with(density) { width.value.coerceAtLeast(1f).toDp() })
+        Box(Modifier.absoluteOffset { IntOffset((center.value - width.value / 2).roundToInt(), 4.dp.roundToPx()) }
+            .layout { measurable, constraints ->
+                val widthPx = width.value.roundToInt().coerceIn(1, constraints.maxWidth.coerceAtLeast(1))
+                val child = measurable.measure(constraints.copy(minWidth = widthPx, maxWidth = widthPx))
+                layout(child.width, child.height) { child.place(0, 0) }
+            }
             .height(with(density) { (panelHeight - 8.dp.toPx()).coerceAtLeast(1f).toDp() })
             .graphicsLayer { scaleX = 1f + .08f * press.value; scaleY = 1f + .08f * press.value }
             .glasmioNavigationMaterial(backdrop, Capsule(), accent.copy(alpha = .14f), blurDp.dp, 12.dp))

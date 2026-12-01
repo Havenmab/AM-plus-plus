@@ -219,7 +219,7 @@ internal class FragmentGlassSession(
                         miniDrawn = backdrop.ready
                     }) {
                         NativeLiquidButton(backdrop, miniInput, miniExpansion, panelBlur = blurDp.dp,
-                            autoClip = true, miniHeightDp = miniHeightDp) { sx, sy, x, y ->
+                            miniHeightDp = miniHeightDp) { sx, sy, x, y ->
                             if (!closed && state.expansion <= .01f && miniIdentity === mini)
                                 transformOwner?.apply(sx, sy, x, y)
                             else transformOwner?.close()

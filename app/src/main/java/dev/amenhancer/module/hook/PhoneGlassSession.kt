@@ -18,8 +18,6 @@ import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,11 +27,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.ViewBackdrop
 import dev.amenhancer.glass.BottomScrim
+import dev.amenhancer.glass.GlassBarCollapsePolicy
 import dev.amenhancer.glass.GlassGeometry
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.GlassNavigation
@@ -41,7 +39,6 @@ import dev.amenhancer.glass.GlassPolicy
 import dev.amenhancer.glass.GlassTab
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton
-import dev.amenhancer.glass.GlassCollapseShapes
 import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.config.TargetConfigClient
 import dev.amenhancer.module.model.FeatureHealth
@@ -103,7 +100,6 @@ internal open class PhoneGlassSession(
     private var miniOffsetInSheet = 0
     private var navMarginPx = intArrayOf(0, 0)
     private var miniMarginPx = intArrayOf(0, 0)
-    private var slottedMiniContent: View? = null
     private var lastPeek = -1
     private val nativePeek = NativePeekHeight()
     private val overflowClips = dev.amenhancer.module.host.HostClippingLeases<ViewGroup> { view ->
@@ -150,7 +146,6 @@ internal open class PhoneGlassSession(
     // height consumer (frame, content padding, peek) agrees within a frame.
     protected var bottomGapDp = GlassPolicy.BOTTOM_DP
     private var navBlurDp = GlassPolicy.PANEL_BLUR_DP.toInt()
-    private var miniBackdropSize by mutableStateOf(IntSize.Zero)
     /** Capsule geometry shared by every occupied-height consumer; a diverging form overrides this. */
     protected open val geometry: GlassGeometry get() = GlassGeometry.Phone
 
@@ -352,12 +347,9 @@ internal open class PhoneGlassSession(
                     val miniForegroundSink: ((Color?) -> Unit)? = if (miniForegroundEnabled) {
                         { color -> if (miniForegroundEnabled && miniGlass === glass) miniForeground?.apply(color) }
                     } else null
-                    val reserveBackdrop by remember { derivedStateOf { barCollapse.isRunning } }
                     NativeLiquidButton(bg, input, glassExpansion, panelBlur = navBlurDp.dp,
-                        autoClip = geometry.sideBySide || (barCollapse.hasPresentation && glassExpansion == 0f),
-                        miniHeightDp = geometry.miniHeightDp,
-                        minLayerSize = if (reserveBackdrop && glassExpansion == 0f) miniBackdropSize else IntSize.Zero,
-                        capsuleShape = GlassCollapseShapes.capsule(barCollapse.hasPresentation),
+                        miniHeightDp = if (glassExpansion > 0f) (miniHeightPx() / density).roundToInt() else geometry.miniHeightDp,
+                        sampleForeground = !barCollapse.isRunning,
                         onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
                         miniContent?.let { v -> writeOwnedTransform(v, "scaleX", sx); writeOwnedTransform(v, "scaleY", sy); writeOwnedTransform(v, "translationX", x); writeOwnedTransform(v, "translationY", y) }
                     }
@@ -560,7 +552,7 @@ internal open class PhoneGlassSession(
         // The dual-pane boundary sync yields geometry ownership once activation completes.
         onGlassOwnership(hostRoot)
         config.reportHealth(FeatureHealth(ModuleConstants.FEATURE_PHONE_LIQUID_GLASS, FeatureState.ACTIVE,
-            "AndroidLiquidGlass 已挂载：实时背景、底栏透镜及迷你播放器；真机视觉验收另行记录", targetBuild(activity).displayName))
+            "Glasmio 已挂载，覆盖底栏与迷你播放器", targetBuild(activity).displayName))
     }
 
     private fun prepareMini() {
@@ -572,13 +564,12 @@ internal open class PhoneGlassSession(
         miniContent?.let { content ->
             save(content)
             val params = content.layoutParams
-            val contentHeight = dp(minOf(GlassPolicy.MINI_HEIGHT_DP, geometry.miniHeightDp))
+            val contentHeight = miniContentHeightPx()
             params.height = contentHeight
             if (params is ViewGroup.MarginLayoutParams) {
                 val slot = capsuleMarginsPx(navFrame?.width ?: 0, mini = true)
                 params.leftMargin = slot[0]; params.rightMargin = slot[1]
-                val topOffset = (dp(geometry.miniHeightDp) - contentHeight) / 2
-                if (topOffset != 0) params.topMargin = topOffset
+                params.topMargin = miniTopInsetPx(contentHeight)
             }
             content.layoutParams = params
             listOf(ChromeResource.VIDEO_SURFACE_CONTAINER, ChromeResource.MINI_PLAYER_PLAY_BTN, ChromeResource.MINI_PLAYER_NEXT_BTN).forEach { name ->
@@ -597,6 +588,15 @@ internal open class PhoneGlassSession(
 
     protected fun miniDropPx(): Float = barCollapse.miniDropPx(dp(geometry.miniHeightDp).toFloat())
 
+    private fun miniHeightPx(): Int {
+        val height = dp(geometry.miniHeightDp)
+        return if (barCollapse.hasPresentation) GlassBarCollapsePolicy.miniHeight(height, density, barCollapse.progress) else height
+    }
+
+    private fun miniContentHeightPx(): Int = minOf(dp(GlassPolicy.MINI_HEIGHT_DP), miniHeightPx())
+
+    private fun miniTopInsetPx(height: Int): Int = (dp(geometry.miniHeightDp) - height) / 2
+
     private fun updateGeometry() {
         val height = dp(GlassPolicy.NAV_HEIGHT_DP + bottomGapDp) + bottomInset
         navFrame?.let { frame ->
@@ -606,25 +606,28 @@ internal open class PhoneGlassSession(
             // resync every surface whenever a resolved slot edge changes.
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
             val expandedMiniSlot = capsuleMarginsPx(frame.width, mini = true)
-            // Mini margins never become negative: the parent's width bounds even its rebound.
-            // Reserve only during animation and recompute after width/configuration changes.
-            val expandedMiniWidth = frame.width - expandedMiniSlot[0] - expandedMiniSlot[1]
-            miniBackdropSize = if (barCollapse.hasPresentation && expandedMiniWidth > 0) {
-                IntSize(frame.width, dp(geometry.miniHeightDp))
-            } else IntSize.Zero
             val miniSlot = barCollapse.miniMargins(expandedMiniSlot, hasDetachedSearch,
                 hostConfiguration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
             fun applySlot(view: View?, slot: IntArray) {
                 val surface = view ?: return
                 val params = surface.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-                if (params.leftMargin != slot[0] || params.rightMargin != slot[1]) {
+                val nativeMini = surface === miniContent
+                val contentHeight = when {
+                    nativeMini -> miniContentHeightPx()
+                    surface === miniGlass -> miniHeightPx()
+                    else -> params.height
+                }
+                val top = if (nativeMini || surface === miniGlass) miniTopInsetPx(contentHeight) else params.topMargin
+                if (params.leftMargin != slot[0] || params.rightMargin != slot[1] ||
+                    params.height != contentHeight || params.topMargin != top) {
                     params.leftMargin = slot[0]; params.rightMargin = slot[1]
+                    params.height = contentHeight; params.topMargin = top
                     val nativeRoot = miniRoot
-                    if (surface === miniContent && barCollapse.isRunning && isCollapsed &&
+                    if (nativeMini && barCollapse.isRunning && isCollapsed &&
                         nativeRoot != null && surface.parent === nativeRoot && nativeRoot.isLaidOut &&
                         nativeRoot.isShown && nativeRoot.width > 0 && nativeRoot.height > 0 &&
                         !nativeRoot.isLayoutRequested && !surface.isLayoutRequested) {
-                        // Only this native mini subtree changes width. Measuring its existing
+                        // Only this native mini subtree changes size. Measuring its existing
                         // FrameLayout locally keeps the host page out of the animation layout.
                         surface.forceLayout()
                         nativeRoot.forceLayout()
@@ -635,20 +638,14 @@ internal open class PhoneGlassSession(
                     } else surface.layoutParams = params
                 }
             }
-            val slotsChanged = !navSlot.contentEquals(navMarginPx) || !miniSlot.contentEquals(miniMarginPx)
-            if (slotsChanged) {
+            if (!navSlot.contentEquals(navMarginPx)) {
                 navMarginPx = navSlot
-                miniMarginPx = miniSlot
                 applySlot(navGlass, navSlot)
-                applySlot(miniGlass, miniSlot)
             }
-            // A new mini_player can arrive without a frame-width change. Its native
-            // content must still occupy the cached slot, without resetting the
-            // animated miniGlass margins on every transition frame.
-            if (slotsChanged || slottedMiniContent !== miniContent) {
-                applySlot(miniContent, miniSlot)
-                slottedMiniContent = miniContent
-            }
+            miniMarginPx = miniSlot
+            // The sheet-hosted glass gets its bounds from updateTransition().
+            if (miniGlass?.parent === miniRoot) applySlot(miniGlass, miniSlot)
+            applySlot(miniContent, miniSlot)
         }
         val peek = peekHeight()
         if (lastPeek != peek) {
@@ -795,10 +792,12 @@ internal open class PhoneGlassSession(
             if (!hideTransparentMiniGlass) {
                 val sheet = glass.parent as? FrameLayout
                 if (sheet != null && sheet !== miniRoot) {
+                    val collapsedHeight = miniHeightPx()
                     if (miniVisible && progress == 0f) {
                         val miniPosition = IntArray(2).also { miniRoot?.getLocationInWindow(it) }
                         val sheetPosition = IntArray(2).also(sheet::getLocationInWindow)
-                        miniOffsetInSheet = miniPosition[1] - sheetPosition[1]
+                        val miniInset = miniTopInsetPx(collapsedHeight)
+                        miniOffsetInSheet = miniPosition[1] - sheetPosition[1] + miniInset
                     }
                     // Keep the tablet's original capsule anchor, but stop the
                     // horizontal morph at 80% of the sheet width. This reduces
@@ -812,7 +811,6 @@ internal open class PhoneGlassSession(
                     val right = (miniMarginPx[1] * (1f - materialProgress) + sideInset).roundToInt()
                     // The native position already includes miniDropPx; do not apply it twice.
                     val top = (miniOffsetInSheet * (1f - materialProgress)).roundToInt()
-                    val collapsedHeight = dp(geometry.miniHeightDp)
                     val height = (collapsedHeight + (sheet.height - collapsedHeight) * progress).roundToInt().coerceAtLeast(collapsedHeight)
                     val params = glass.layoutParams as FrameLayout.LayoutParams
                     if (params.height != height || params.topMargin != top || params.leftMargin != left || params.rightMargin != right) {

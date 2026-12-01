@@ -3,6 +3,7 @@ package dev.amenhancer.glass
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -36,10 +37,8 @@ import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -61,17 +60,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.shapes.Capsule
-import dev.amenhancer.backdrop.VibrantBlur
 import dev.amenhancer.backdrop.traceBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.lens
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -91,47 +90,6 @@ enum class GlassNavigationStyle { Stacked, TabletLabels }
 
 @Composable
 fun GlassNavigation(
-    tabs: List<GlassTab>,
-    selectedId: Int,
-    accent: Color,
-    foreground: Color,
-    backdrop: Backdrop,
-    onSelect: (Int) -> Int,
-    panelHeight: Dp = GlassPolicy.NAV_HEIGHT_DP.dp,
-    panelBlur: Dp = GlassPolicy.PANEL_BLUR_DP.dp,
-    style: GlassNavigationStyle = GlassNavigationStyle.Stacked,
-    drawerIcon: Drawable? = null,
-    drawerDescription: String = "",
-    onDrawer: (() -> Unit)? = null,
-    collapseProgress: (() -> Float)? = null,
-    onExpandRequest: (() -> Unit)? = null,
-    collapseReboundScale: Float = 1f,
-    expandReboundScale: Float = 1f,
-    adaptiveForeground: Boolean = true,
-) {
-    GlasmioGlassNavigation(
-        tabs = tabs,
-        selectedId = selectedId,
-        accent = accent,
-        foreground = foreground,
-        backdrop = backdrop,
-        onSelect = onSelect,
-        panelHeight = panelHeight,
-        panelBlur = panelBlur,
-        style = style,
-        drawerDescription = drawerDescription,
-        onDrawer = onDrawer,
-        collapseProgress = collapseProgress,
-        onExpandRequest = onExpandRequest,
-        collapseReboundScale = collapseReboundScale,
-        expandReboundScale = expandReboundScale,
-        adaptiveForeground = adaptiveForeground,
-        drawerIcon = drawerIcon,
-    )
-}
-
-@Composable
-internal fun LegacyGlassNavigation(
     tabs: List<GlassTab>,
     selectedId: Int,
     accent: Color,
@@ -443,18 +401,28 @@ private fun BoxScope.DetachedSearchControl(
     val interactive by remember {
         derivedStateOf { GlassBarCollapsePolicy.searchInteractive(liveProgress.value()) }
     }
-    val reserveLayer by remember {
-        derivedStateOf {
-            val progress = liveProgress.value()
-            progress != 0f && progress != 1f
-        }
-    }
-    val radiusPx = with(density) { panelBlur.toPx() }
-    val material = remember(radiusPx) { VibrantBlur(radiusPx) }
+    val adapter = remember(backdrop) { GlasmioBackdropAdapter(backdrop) }
     val containerColor = if (isSystemInDarkTheme()) Color(0xFF121212).copy(alpha = 0.2f)
         else Color(0xFFFAFAFA).copy(alpha = 0.2f)
     val selected = tab.id == selectedId
     val contrast = rememberGlassTextContrast(enabled = adaptiveForeground && !selected && tab.icon != null)
+    val materialCapture = if (contrast != null) rememberLayerBackdrop() else null
+    val materialModifier = remember(adapter, panelBlur, containerColor, materialCapture, contrast) {
+        Modifier.sampleGlassMaterial(materialCapture, contrast?.sampleMaterial)
+            .drawBackdrop(
+                backdrop = adapter,
+                shape = { GlassCollapseShapes.capsule(true) },
+                effects = {
+                    vibrancy()
+                    blur(panelBlur.toPx())
+                    val edge = minOf(24.dp.toPx(), size.minDimension * 0.375f)
+                    lens(edge, edge)
+                },
+                samplingScale = { _, _ -> 0.5f },
+                exportedBackdrop = materialCapture,
+                onDrawSurface = { drawRect(containerColor) },
+            )
+    }
     BoxWithConstraints(
         Modifier.align(Alignment.BottomEnd).fillMaxWidth().height(rowHeight),
         contentAlignment = Alignment.CenterEnd,
@@ -462,27 +430,6 @@ private fun BoxScope.DetachedSearchControl(
         val rowWidthPx = with(density) { maxWidth.toPx() }
         val rowHeightPx = with(density) { rowHeight.toPx() }
         val leadingPx = with(density) { leadingWidth.toPx() }
-        val expandedCell = GlassTabGeometry(rowWidthPx, 4f * density.density, leadingPx, tabsCount).tabWidth
-        val minLayerSize = if (reserveLayer) IntSize(
-            (maxOf(expandedCell, GlassBarCollapsePolicy.CONTROL_DP * density.density) +
-                GlassBarCollapsePolicy.GAP_DP * density.density).roundToInt(),
-            rowHeightPx.roundToInt(),
-        ) else IntSize.Zero
-        val materialModifier = remember(backdrop, material, containerColor, minLayerSize, contrast) {
-            Modifier.drawBackdrop(
-                backdrop = backdrop,
-                minLayerSize = material.paddedSize(minLayerSize),
-                clipCompositingStrategy = CompositingStrategy.Auto,
-                shape = { GlassCollapseShapes.capsule(true) },
-                effects = {
-                    material.applyTo(this)
-                    val edge = minOf(24f.dp.toPx(), size.minDimension * 0.375f)
-                    lens(edge, edge)
-                },
-                onDrawSurface = { drawRect(containerColor) },
-                onSampleMaterial = contrast?.sampleMaterial,
-            )
-        }
         val controls = remember(rowWidthPx, rowHeightPx, density, tabsCount, leadingPx,
             collapseReboundScale, expandReboundScale) {
             derivedStateOf {
@@ -539,9 +486,8 @@ private fun BoxScope.DetachedSearchControl(
 }
 
 /**
- * The withdrawn capsule's face: the selected tab's glyph, so the user can still tell where they
- * are. Only when the selected tab is the detached search does it fall back to the first tab's glyph
- * and use the normal foreground.
+ * The withdrawn capsule always shows the current destination. When it is Search, the separate
+ * search button carries the selected accent and the capsule uses the normal foreground.
  */
 @Composable
 private fun CompactSelectionGlyph(
@@ -551,9 +497,8 @@ private fun CompactSelectionGlyph(
     accent: Color,
     foreground: Color,
 ) {
-    val selected = tabs.firstOrNull { it.id == selectedId }
+    val glyph = tabs.firstOrNull { it.id == selectedId }
     val searchLeft = detachedSearchTab?.id == selectedId
-    val glyph = if (searchLeft) tabs.firstOrNull() else selected
     NavigationIcon(glyph?.icon, if (searchLeft) foreground else accent)
 }
 
@@ -577,15 +522,20 @@ private fun NavigationIcon(source: Drawable?, tint: Color?) {
             colorFilter = PorterDuffColorFilter(tint.toArgb(), PorterDuff.Mode.SRC_IN)
         } else null
     }
+    val originalBounds = remember(source) { Rect() }
     Canvas(Modifier.size(24.dp)) {
         (tinted ?: source)?.let { icon ->
             val canvas = drawContext.canvas.nativeCanvas
             val save = if (tintLayer == null) canvas.save() else
                 canvas.saveLayer(0f, 0f, size.width, size.height, tintLayer)
+            if (icon === source) icon.copyBounds(originalBounds)
             try {
                 icon.setBounds(0, 0, size.width.toInt(), size.height.toInt())
                 icon.draw(canvas)
-            } finally { canvas.restoreToCount(save) }
+            } finally {
+                if (icon === source) icon.bounds = originalBounds
+                canvas.restoreToCount(save)
+            }
         }
     }
 }

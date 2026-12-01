@@ -63,6 +63,7 @@ internal class FragmentTabletGlassSession(
     private var playerRoot: ViewGroup? = null
     private var collapsedMini: FragmentTabletGlassPolicy.Bounds? = null
     private var miniWasVisible = false
+    private var miniReplacing = false
     private var tabs by mutableStateOf(emptyList<GlassTab>())
     private var selectedId by mutableIntStateOf(View.NO_ID)
     private var panelHeight by mutableStateOf(56.dp)
@@ -165,14 +166,13 @@ internal class FragmentTabletGlassSession(
             val transition = FragmentPlayerSurfaceMotion.tabletFrame(slide)
             val miniOpacity = if (miniWasVisible) transition.alpha else 0f
             val miniVisible = miniOpacity > .001f
-            updateMiniForeground(adaptiveForeground && active && replacing && slide <= .001f && miniVisible && backdrop?.ready == true)
-            if (min.glass.visibility != if (miniVisible) View.VISIBLE else View.GONE) {
-                min.glass.visibility = if (miniVisible) View.VISIBLE else View.GONE
-            }
+            val miniVisibility = if (miniVisible) View.VISIBLE else View.GONE
+            if (min.glass.visibility != miniVisibility) min.glass.visibility = miniVisibility
+            val miniBounds = if (miniVisible) miniBounds(transition.expansion) else null
+            val miniMoved = miniBounds?.let { miniFrame?.place(it) } == true
             // A resized anchor makes navigation temporarily unready/transparent. Still follow
             // its bounds, otherwise readiness can never recover without rebuilding the session.
-            val layoutChanged = position(nav) or
-                (if (miniVisible || !replacing) positionMini(min) else false)
+            val layoutChanged = position(nav) || miniMoved
             // Positioning can request layout; native ownership, glass and capture must agree
             // on readiness after those writes, including frames that only move the anchor.
             val navigationStable = navigationReady() && navigationLaidOut()
@@ -189,15 +189,23 @@ internal class FragmentTabletGlassSession(
                 }
             }
             if (replacing) {
-                stripMiniBackground()
+                // Keep the collapsed native material until the glass can fill the same bounds.
+                // Once handed over, retain ownership through the fullscreen fade-out.
+                val replaceMini = if (miniVisible) {
+                    backdrop?.ready == true && miniBounds != null && miniLaidOut(min.glass, miniBounds)
+                } else miniReplacing && slide > .001f
+                if (replaceMini || miniReplacing) native.replaceMini(replaceMini)
+                if (miniReplacing && !replaceMini) native.transformMini(1f, 1f, 0f, 0f)
+                miniReplacing = replaceMini
                 syncNativeNavigation(navigationStable)
                 overlay?.z = maxOf(nav.anchor.z, nav.content.z)
                 updatePlayerLayers(transition)
                 glassExpansion = transition.expansion
                 nav.glass.contentAlpha = navOpacity
-                min.glass.alpha = miniOpacity
+                min.glass.alpha = if (miniReplacing) miniOpacity else 0f
+                updateMiniForeground(adaptiveForeground && active && slide <= .001f && min.glass.alpha > .001f)
                 if (navOpacity <= 0.001f) release(nav)
-                if (miniOpacity <= 0.001f) release(min)
+                if (min.glass.alpha <= .001f) release(min)
                 // Moving the glass does not change its sampling source or require canceling native frames.
                 val waitingForCapture = visible && backdrop?.ready != true
                 check(!captureWait.timedOut(now, waitingForCapture)) {
@@ -276,7 +284,7 @@ internal class FragmentTabletGlassSession(
                         val miniForegroundSink: ((Color?) -> Unit)? = if (miniForegroundEnabled) {
                             { color -> if (miniForegroundEnabled && mini?.glass === glass) miniForeground?.apply(color) }
                         } else null
-                        NativeLiquidButton(bg, surface.input, glassExpansion, panelBlur = blurDp.dp, autoClip = true,
+                        NativeLiquidButton(bg, surface.input, glassExpansion, panelBlur = blurDp.dp,
                             miniHeightDp = (anchor.height / root.resources.displayMetrics.density).toInt().coerceAtLeast(1),
                             onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
                             transformMini(sx, sy, x, y)
@@ -297,7 +305,6 @@ internal class FragmentTabletGlassSession(
         navigation = surface(topBlur, nativeTabs, true)
         mini = surface(miniBlur, content, false)
         position(checkNotNull(navigation))
-        positionMini(checkNotNull(mini))
         root.invalidate()
     }
 
@@ -306,16 +313,12 @@ internal class FragmentTabletGlassSession(
             !eligible() || backdrop?.ready != true ||
             !navigationReady() || !navigationLaidOut()) return
         replacing = true
-        stripMiniBackground()
         syncNativeNavigation()
-        native.replaceMini(true)
         native.allowOverflow()
         ready()
         root.invalidate()
         ModernXposedRuntime.log("7.0 tablet glass: navigation attached; tabs=${tabs.size}, selected=$selectedId, content=${navContentWidth}x$navContentHeight")
     }
-
-    private fun stripMiniBackground() { native.replaceMini(true) }
 
     private fun position(surface: Surface): Boolean {
         val origin = IntArray(2).also(root::getLocationOnScreen)
@@ -333,19 +336,22 @@ internal class FragmentTabletGlassSession(
         return true
     }
 
-    private fun positionMini(surface: Surface): Boolean {
-        val player = playerRoot ?: return false
-        refreshCollapsedMini(surface)
-        val collapsed = collapsedMini ?: return false
-        val material = FragmentPlayerSurfaceMotion.tabletFrame(slide).expansion
+    private fun miniBounds(material: Float): FragmentTabletGlassPolicy.Bounds? {
+        val player = playerRoot ?: return null
+        val collapsed = collapsedMini ?: return null
         val inset = player.width * 0.10f * material
         val left = (collapsed.left * (1f - material) + inset).roundToInt()
         val right = ((player.width - collapsed.left - collapsed.width) * (1f - material) + inset).roundToInt()
         val top = (collapsed.top * (1f - material)).roundToInt()
         val height = (collapsed.height + (player.height - collapsed.height) * slide).roundToInt().coerceAtLeast(collapsed.height)
         val width = (player.width - left - right).coerceAtLeast(1)
-        return miniFrame?.place(FragmentTabletGlassPolicy.Bounds(left, top, width, height)) == true
+        return FragmentTabletGlassPolicy.Bounds(left, top, width, height)
     }
+
+    private fun miniLaidOut(glass: GlassHostView, bounds: FragmentTabletGlassPolicy.Bounds): Boolean =
+        glass.isLaidOut && !glass.isLayoutRequested && bounds.width > 1 && bounds.height > 1 &&
+            glass.left == bounds.left && glass.top == bounds.top &&
+            glass.width == bounds.width && glass.height == bounds.height
 
     private fun refreshCollapsedMini(surface: Surface) {
         val player = playerRoot ?: return
@@ -366,7 +372,7 @@ internal class FragmentTabletGlassSession(
             foreground = Color(state.foregroundColor)
             accent = Color(state.accentColor)
             tabs = snapshot.tabs.map { tab -> GlassTab(tab.id, tab.label,
-                tab.icon?.constantState?.newDrawable()?.mutate()?.apply { setTint(state.foregroundColor) },
+                tab.icon?.constantState?.newDrawable()?.mutate()?.apply { setTint(state.foregroundColor) } ?: tab.icon,
                 tab.enabled, isSearch = tab.isSearch) }
             drawerIcon = dev.amenhancer.glass.GlassSidebarIcon(state.foregroundColor)
         }
@@ -423,13 +429,13 @@ internal class FragmentTabletGlassSession(
     private fun updatePlayerLayers(frame: FragmentTabletGlassFrame) { native.playerLayers(frame, slide) }
 
     private fun transformMini(sx: Float, sy: Float, x: Float, y: Float) {
-        if (replacing && slide <= .001f) native.transformMini(sx, sy, x, y)
+        if (miniReplacing && slide <= .001f) native.transformMini(sx, sy, x, y)
         else native.transformMini(1f, 1f, 0f, 0f)
     }
     private fun opacity(view: View): Float = native.opacity(view)
 
     override fun observeMiniTouch(event: MotionEvent): Boolean? {
-        if (!replacing) return null
+        if (!miniReplacing) return null
         listOfNotNull(mini).forEach { surface ->
             val point = IntArray(2).also(surface.glass::getLocationOnScreen)
             val x = event.rawX - point[0]
@@ -506,6 +512,7 @@ internal class FragmentTabletGlassSession(
     private fun removeMaterials() {
         updateMiniForeground(false)
         captureWait.timedOut(0L, false)
+        miniReplacing = false
         replacing = false; navGesture = null; navContentWidth = 0; navContentHeight = 0
         listOfNotNull(navigation, mini).forEach(::release)
         native.restore()

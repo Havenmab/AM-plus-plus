@@ -50,7 +50,8 @@ internal class FragmentTabletGlassSession(
 ) : FragmentGlassSessionLifecycle,
     ViewTreeObserver.OnPreDrawListener {
     override val activity = surface.activity
-    val root = surface.snapshot().contentRoot
+    private var surfaceState = surface.snapshot()
+    val root = surfaceState.contentRoot
     private val native = checkNotNull(surface.tabletChrome)
     private var observer: ViewTreeObserver? = null
     private var overlay: FrameLayout? = null
@@ -69,6 +70,8 @@ internal class FragmentTabletGlassSession(
     private var accent by mutableStateOf(Color.Red)
     private var drawerIcon by mutableStateOf<Drawable?>(null)
     private var navKey: Any? = null
+    private var navSnapshot: NavigationSnapshot? = null
+    private var navRenderable = false
     private var navGesture: Long? = null
     private var navContentWidth = 0
     private var navContentHeight = 0
@@ -98,7 +101,17 @@ internal class FragmentTabletGlassSession(
 
     private val captureWait = dev.amenhancer.module.host.GlassCaptureWait()
     private var subscription: HostSubscription? = null
-    init { subscription = surface.observe { state -> if (state.expansion != slide) onSlide(state.expansion) }; start() }
+    private var navigationSubscription: HostSubscription? = null
+
+    init {
+        subscription = surface.observe { state ->
+            val colorsChanged = state.foregroundColor != surfaceState.foregroundColor || state.accentColor != surfaceState.accentColor
+            surfaceState = state
+            if (state.expansion != slide) onSlide(state.expansion)
+            if (colorsChanged) safely { navSnapshot?.let(::refreshNavigation) }
+        }
+        start()
+    }
 
     fun safely(action: FragmentTabletGlassSession.() -> Unit) {
         if (closed || failurePending) return
@@ -159,7 +172,6 @@ internal class FragmentTabletGlassSession(
                 draw = false
                 return@safely
             }
-            if (slide <= .001f) refreshNavigation()
             refreshCollapsedMini(min)
             val transition = FragmentPlayerSurfaceMotion.tabletFrame(slide)
             val miniOpacity = if (miniWasVisible) transition.alpha else 0f
@@ -234,9 +246,11 @@ internal class FragmentTabletGlassSession(
         miniForeground = GlassMiniForeground(content)
         // Native transform ownership is maintained by the host port.
         val sheet = find(TabletChromeRegion.SHEET) ?: error("Native sheet missing")
-        slide = surface.snapshot().expansion
-        refreshNavigation()
-        val bg = ViewBackdrop(source, ::fail).also { backdrop = it; it.start() }
+        slide = surfaceState.expansion
+        // FragmentSurfaceBinding already publishes menu changes during its own traversal.
+        navigationSubscription = surface.navigation.observe { snapshot -> safely { refreshNavigation(snapshot) } }
+        val bg = ViewBackdrop(source, ::fail, sourceRenderer = { native.drawContentBackdrop(source, it) })
+            .also { backdrop = it; it.start() }
         val frame = object : FrameLayout(activity) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean = dispatchNavigation(event)
         }.apply {
@@ -275,6 +289,7 @@ internal class FragmentTabletGlassSession(
                             FragmentTabletNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab,
                                 panelHeight = panelHeight, panelBlur = blurDp.dp, drawerIcon = drawerIcon,
                                 drawerDescription = ModuleText.OPEN_SIDEBAR.text(), onDrawer = { safely { this@FragmentTabletGlassSession.surface.navigation.openDrawer() } },
+                                hostContext = activity,
                                 adaptiveForeground = adaptiveForeground)
                         }
                     } else {
@@ -322,6 +337,7 @@ internal class FragmentTabletGlassSession(
         val point = IntArray(2).also(surface.anchor::getLocationOnScreen)
         val bounds = FragmentTabletGlassPolicy.bounds(origin[0], origin[1], point[0], point[1],
             surface.anchor.width, surface.anchor.height) ?: return false
+        panelHeight = (bounds.height / root.resources.displayMetrics.density).dp
         val params = surface.glass.layoutParams as FrameLayout.LayoutParams
         if (params.width == bounds.width && params.height == bounds.height &&
             params.leftMargin == bounds.left && params.topMargin == bounds.top) return false
@@ -360,24 +376,25 @@ internal class FragmentTabletGlassSession(
         }
     }
 
-    private fun refreshNavigation() {
-        val snapshot = surface.navigation.snapshot()
-        val state = surface.snapshot()
-        val key = snapshot.tabs to state.foregroundColor
+    private fun refreshNavigation(snapshot: NavigationSnapshot) {
+        navSnapshot = snapshot
+        val state = surfaceState
+        val entries = snapshot.tabs
+        val key = entries to state.foregroundColor
+        accent = Color(state.accentColor)
         if (navKey != key) {
             navKey = key
             foreground = Color(state.foregroundColor)
-            accent = Color(state.accentColor)
-            tabs = snapshot.tabs.map { tab -> GlassTab(tab.id, tab.label,
+            tabs = entries.map { tab -> GlassTab(tab.id, tab.label,
                 tab.icon?.constantState?.newDrawable()?.mutate()?.apply { setTint(state.foregroundColor) } ?: tab.icon,
                 tab.enabled, isSearch = tab.isSearch) }
             drawerIcon = dev.amenhancer.glass.GlassSidebarIcon(state.foregroundColor)
         }
         selectedId = snapshot.selectedId ?: View.NO_ID
-        navigation?.anchor?.height?.takeIf { it > 0 }?.let { panelHeight = (it / root.resources.displayMetrics.density).dp }
+        navRenderable = snapshot.renderable
     }
 
-    private fun navigationReady(): Boolean = tabs.size > 1 && tabs.any { it.id == selectedId }
+    private fun navigationReady(): Boolean = navRenderable
 
     private fun navigationLaidOut(): Boolean = navigation?.glass?.let {
         val anchor = checkNotNull(navigation).anchor
@@ -388,8 +405,8 @@ internal class FragmentTabletGlassSession(
 
     private fun selectTab(id: Int): Int {
         safely {
-            surface.navigation.select(id)
-            refreshNavigation()
+            val snapshot = surface.navigation.select(id)
+            if (snapshot != navSnapshot) refreshNavigation(snapshot)
         }
         return selectedId
     }
@@ -511,6 +528,8 @@ internal class FragmentTabletGlassSession(
         captureWait.timedOut(0L, false)
         miniReplacing = false
         replacing = false; navGesture = null; navContentWidth = 0; navContentHeight = 0
+        navigationSubscription?.close(); navigationSubscription = null
+        navSnapshot = null; navRenderable = false
         listOfNotNull(navigation, mini).forEach(::release)
         native.restore()
         miniFrame?.let { (it.parent as? ViewGroup)?.removeView(it) }; miniFrame = null

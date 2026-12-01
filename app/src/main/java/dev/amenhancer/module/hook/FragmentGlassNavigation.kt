@@ -1,6 +1,8 @@
 package dev.amenhancer.module.hook
 
+import android.content.Context
 import android.graphics.drawable.Drawable
+import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -38,15 +40,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -81,6 +89,9 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.sampleBackdropLuminance
+import io.github.neoruaa.glasmio.icons.GlasmioIconResolver
+import io.github.neoruaa.glasmio.icons.LocalGlasmioIconResolver
+import io.github.neoruaa.glasmio.icons.LocalGlasmioSymbolTypeface
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioTabBar
@@ -100,6 +111,7 @@ internal fun FragmentGlassNavigation(
     select: (Int) -> Int?,
     onGeometry: (Boolean) -> Unit,
     onDrawn: (Long) -> Unit,
+    hostContext: Context,
     onDrawer: () -> Unit = {},
     panelHeightPx: Int = 0,
 ) {
@@ -123,7 +135,8 @@ internal fun FragmentGlassNavigation(
                 onSelect = { id -> select(id) ?: snapshot.selectedId ?: id },
                 panelHeight = if (panelHeightPx > 1) with(density) { panelHeightPx.toDp() } else 56.dp,
                 panelBlur = blurDp.dp,
-                drawerIcon = drawer, drawerDescription = ModuleText.OPEN_SIDEBAR.text(), onDrawer = onDrawer)
+                drawerIcon = drawer, drawerDescription = ModuleText.OPEN_SIDEBAR.text(), onDrawer = onDrawer,
+                hostContext = hostContext)
         }
         return
     }
@@ -287,6 +300,7 @@ internal fun FragmentTabletNavigation(
     drawerIcon: Drawable?,
     drawerDescription: String,
     onDrawer: (() -> Unit)?,
+    hostContext: Context,
     adaptiveForeground: Boolean = true,
 ) {
     if (tabs.size < 2 || tabs.none { it.id == selectedId } || tabs.map { it.id }.distinct().size != tabs.size) return
@@ -307,23 +321,40 @@ internal fun FragmentTabletNavigation(
                     val items = remember(tabs) {
                         tabs.dropLast(1).map { GlasmioTabItem(it.id, it.title, SfSymbol.MusicNote) }
                     }
+                    val configuration = LocalConfiguration.current
+                    val searchVector = remember(hostContext, configuration) { tabletSearchVector(hostContext) }
+                    val fallbackIcons = LocalGlasmioIconResolver.current
+                    val icons = remember(searchVector, fallbackIcons) {
+                        GlasmioIconResolver { name ->
+                            when (name) {
+                                "sidebar.left" -> GlassSidebarIcon.tabBarVector
+                                SfSymbol.Search.systemName -> searchVector
+                                else -> null
+                            } ?: fallbackIcons.resolve(name)
+                        }
+                    }
                     var rejectedSelection by remember(tabs) { mutableIntStateOf(0) }
                     val select: (Int) -> Unit = { id ->
                         if (onSelect(id) != id) rejectedSelection++
                     }
-                    key(tabs.map(GlassTab::id), rejectedSelection) {
-                        GlasmioTabBar(
-                            items = items,
-                            selectedKey = selectedId,
-                            onSelected = select,
-                            onSearchClick = { select(search.id) },
-                            searchKey = search.id,
-                            searchLabel = search.title,
-                            onSidebarToggle = onDrawer,
-                            sidebarToggleLabel = drawerDescription,
-                            backdrop = backdrop,
-                            modifier = Modifier.widthIn(max = maxWidth).then(sampling),
-                        )
+                    CompositionLocalProvider(
+                        LocalGlasmioIconResolver provides icons,
+                        LocalGlasmioSymbolTypeface provides null,
+                    ) {
+                        key(tabs.map(GlassTab::id), rejectedSelection) {
+                            GlasmioTabBar(
+                                items = items,
+                                selectedKey = selectedId,
+                                onSelected = select,
+                                onSearchClick = { select(search.id) },
+                                searchKey = search.id,
+                                searchLabel = search.title,
+                                onSidebarToggle = onDrawer,
+                                sidebarToggleLabel = drawerDescription,
+                                backdrop = backdrop,
+                                modifier = Modifier.widthIn(max = maxWidth).then(sampling),
+                            )
+                        }
                     }
                 } else {
                     TabletNavigationFallback(tabs, selectedId, backdrop, onSelect,
@@ -334,6 +365,23 @@ internal fun FragmentTabletNavigation(
         }
     }
 }
+
+private fun tabletSearchVector(context: Context): ImageVector? = runCatching {
+    val resources = context.resources
+    val id = resources.getIdentifier("ic_uitabbar_search", "drawable", context.packageName)
+    if (id == 0) return@runCatching null
+    val vector = ImageVector.vectorResource(context.theme, resources, id)
+    // The host's magnifier is one flat path padded for the 56 dp tab glyph slot. Fill
+    // Glasmio's 17 dp icon slot with its visible ink while leaving the action cell intact.
+    val path = vector.root.singleOrNull() as? VectorPath ?: return@runCatching vector
+    val ink = PathParser().addPathNodes(path.pathData).toPath().getBounds()
+    val viewport = maxOf(ink.width, ink.height)
+    if (viewport <= 0f || !viewport.isFinite()) return@runCatching vector
+    ImageVector.Builder(vector.name, 17.dp, 17.dp, viewport, viewport)
+        .addGroup(translationX = viewport / 2f - ink.center.x, translationY = viewport / 2f - ink.center.y)
+        .addPath(path.pathData, pathFillType = path.pathFillType, fill = SolidColor(Color.Black))
+        .build()
+}.onFailure { Log.w("AMPP-Glass", "Unable to load the tablet search glyph", it) }.getOrNull()
 
 /** Glasmio's custom-content control supports host menus without its standard trailing Search. */
 @Composable
@@ -430,7 +478,11 @@ private fun TabletNavigationCell(tab: GlassTab, typography: TextStyle, color: Co
 
 @Composable
 private fun TabletNavigationIcon(source: Drawable?, tint: Color) {
-    val icon = remember(source) { source?.let(::copyNavigationIcon) } ?: return
+    val icon = if (source is GlassSidebarIcon) {
+        remember(tint) { GlassSidebarIcon(tint.toArgb()) }
+    } else {
+        remember(source) { source?.let(::copyNavigationIcon) }
+    } ?: return
     Canvas(Modifier.size(24.dp)) {
         icon.setTint(tint.toArgb())
         icon.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())

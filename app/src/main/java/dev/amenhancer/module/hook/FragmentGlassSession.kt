@@ -98,6 +98,7 @@ internal class FragmentGlassSession(
                         runCatching { acceptNavigation(surface.navigation.select(id)); navSnapshot.selectedId }
                             .getOrElse { fail(it); null }
                     }, { geometryReady = it }, { revision -> gate.drawn(revision) },
+                    hostContext = activity,
                     onDrawer = { runCatching { surface.navigation.openDrawer() }.onFailure(::fail) },
                     panelHeightPx = navigationHeightPx)
             }

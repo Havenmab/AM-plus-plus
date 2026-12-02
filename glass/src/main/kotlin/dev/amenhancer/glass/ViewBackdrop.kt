@@ -65,8 +65,8 @@ class ViewBackdrop(
         if (ready && !closed) observerSnapshot.forEach { it() }
     }
 
-    /** Use the live Android transform when the host moves the navigation outside Compose layout. */
-    fun forSlidingNavigation(owner: View, isSliding: () -> Boolean): Backdrop = object : Backdrop by this {
+    /** Use the live Android transform when the host moves a glass surface outside Compose layout. */
+    fun forSlidingSurface(owner: View, isSliding: () -> Boolean): Backdrop = object : Backdrop by this {
         override fun DrawScope.drawBackdrop(
             density: Density,
             coordinates: LayoutCoordinates?,
@@ -91,21 +91,26 @@ class ViewBackdrop(
         return enabled // The caller can defer this draw until the fresh capture.
     }
 
-    override fun onPreDraw(): Boolean {
+    override fun onPreDraw(): Boolean = recordSource()
+
+    /** Refresh before revealing the glass, even if the native BlurTarget has yet to draw. */
+    fun refreshFromSource(): Boolean = recordSource(direct = true)
+
+    private fun recordSource(direct: Boolean = false): Boolean {
         if (closed || !captureEnabled || recording || !source.isAttachedToWindow || source.width == 0 || source.height == 0) return true
         try {
             check(source.isHardwareAccelerated) { "Hardware accelerated window required" }
             updateSourceMatrix()
             sourceToWindow.getValues(matrixValues)
             val moved = hasSignificantMatrixChange()
-            if (!ready || source.isDirty || moved || node.width != source.width || node.height != source.height) {
+            if (direct || !ready || source.isDirty || moved || node.width != source.width || node.height != source.height) {
                 recording = true
                 node.setPosition(0, 0, source.width, source.height)
                 traceBackdrop("AM++/source/record") {
                     val canvas = node.beginRecording()
                     try {
                         drawWindowBackground(canvas)
-                        if (sourceRenderer?.invoke(canvas) != true) source.draw(canvas)
+                        if (direct || sourceRenderer?.invoke(canvas) != true) source.draw(canvas)
                     } finally { node.endRecording(); recording = false }
                 }
                 bottomBand?.let(::recordBottomBand)
@@ -231,7 +236,7 @@ class ViewBackdrop(
             canvas.concat(sourceToWindow)
             val band = bottomBand
             if (sliding) {
-                // The bar is partially offscreen during the slide. Keep its optical input
+                // The surface can be partially offscreen during the slide. Keep its optical input
                 // inside the page so the GPU does not shade against an empty texture.
                 if (mapSampleBounds(coordinates)) {
                     val offset = (sampleBounds.bottom - node.height).coerceIn(0f, sampleBounds.top.coerceAtLeast(0f))

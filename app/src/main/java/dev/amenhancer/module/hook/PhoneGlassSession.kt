@@ -94,6 +94,8 @@ internal open class PhoneGlassSession(
     private var menuKey: List<Any?> = emptyList()
     private val input = NativeButtonInput()
     private var slide = 0f
+    private var lastBackdropSlide = 0f
+    private var lastBackdropSheetTop: Int? = null
     private var returningToMini = false
     private var foregroundActive = true
     private var miniForegroundEnabled by mutableStateOf(false)
@@ -316,7 +318,7 @@ internal open class PhoneGlassSession(
                     val owner = LocalView.current
                     val navigationBackdrop = remember(bg, owner) {
                         if (geometry.sideBySide) bg
-                        else bg.forSlidingNavigation(owner) { frame.translationY != 0f }
+                        else bg.forSlidingSurface(owner) { frame.translationY != 0f }
                     }
                     PhoneGlassNavigation(tabs, selectedId, accent, foreground, navigationBackdrop, ::selectTab,
                         panelBlur = navBlurDp.dp, panelHeight = geometry.navHeightDp.dp,
@@ -360,10 +362,14 @@ internal open class PhoneGlassSession(
             glass.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             glass.content {
                 HostConfiguration {
+                    val owner = LocalView.current
+                    val miniBackdrop = remember(bg, owner) {
+                        if (geometry.sideBySide) bg else bg.forSlidingSurface(owner) { slide != 0f }
+                    }
                     val miniForegroundSink: ((Color?) -> Unit)? = if (miniForegroundEnabled) {
                         { color -> if (miniForegroundEnabled && miniGlass === glass) miniForeground?.apply(color) }
                     } else null
-                    NativeLiquidButton(bg, input, glassExpansion, panelBlur = navBlurDp.dp,
+                    NativeLiquidButton(miniBackdrop, input, glassExpansion, panelBlur = navBlurDp.dp,
                         miniHeightDp = geometry.miniHeightDp,
                         sampleForeground = !barCollapse.isRunning,
                         onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
@@ -838,7 +844,8 @@ internal open class PhoneGlassSession(
                 glass.visibility = visibility
             }
         }
-        find(ChromeResource.PLAYER_SHEET_CONTAINER)?.let { v ->
+        val nativeSheet = find(ChromeResource.PLAYER_SHEET_CONTAINER)
+        nativeSheet?.let { v ->
             val original = save(v)
             val desired = if (progress == 0f) null else original.outlineProvider
             if (v.outlineProvider !== desired) v.outlineProvider = desired
@@ -862,14 +869,27 @@ internal open class PhoneGlassSession(
             ((revivedMiniGlass && miniAlpha > 0f) ||
                 backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
                 backdropConsumerVisible(miniGlass))
+        val sheetTop = nativeSheet?.top
+        val sheetMoved = lastBackdropSheetTop != sheetTop
+        val firstReturningFrame = !glassConsumersVisible || revivedMiniGlass
+        val settledReturn = lastBackdropSlide > 0f && progress == 0f
         glassConsumersVisible = consumerVisible
         // On the way back, capture the source while native player content still
         // covers the screen. The mini glass stays GONE until the original 60% boundary.
         val prewarmCapture = !consumerVisible && returningToMini && progress in 0.6f..0.85f
         val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture) == true
-        if (!geometry.sideBySide && navFrame?.translationY != previousNavOffset && backdropConsumerVisible(navGlass)) {
-            // The navigation's inner Compose layers can still contain the offscreen sample.
-            backdrop?.invalidateConsumers()
+        val positionsChanged = lastBackdropSlide != progress || sheetMoved ||
+            navFrame?.translationY != previousNavOffset
+        lastBackdropSlide = progress
+        lastBackdropSheetTop = sheetTop
+        if (!geometry.sideBySide && consumerVisible && (positionsChanged || firstReturningFrame)) {
+            // A native sheet move can leave either Compose material holding an offscreen sample.
+            val capture = backdrop
+            if (returningToMini && (firstReturningFrame || settledReturn) && canRefreshBackdrop()) {
+                if (capture?.refreshFromSource() == false) return true
+            } else {
+                capture?.invalidateConsumers()
+            }
         }
         return revivedMiniGlass || (consumerVisible && captureResumed)
     }

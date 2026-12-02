@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
+import android.os.Trace
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -89,7 +90,8 @@ internal class FragmentTabletGlassSession(
     private var failurePending = false
     private var activationPending = false
     private var active = true
-    private var nextMenuCheck = 0L
+    private var glassEnabled = false
+    private var nextSettingsCheck = 0L
     var replacing = false
         private set
 
@@ -130,12 +132,23 @@ internal class FragmentTabletGlassSession(
 
     override fun onPreDraw(): Boolean {
         if (closed || failurePending) return true
+        if (!Trace.isEnabled()) return updateGlassForFrame()
+        Trace.beginSection("AM++/tablet/glassPreDraw")
+        try {
+            return updateGlassForFrame()
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    private fun updateGlassForFrame(): Boolean {
         var draw = true
         safely {
             val now = android.os.SystemClock.uptimeMillis()
-            if (now >= nextMenuCheck) {
-                nextMenuCheck = now + 500
+            if (now >= nextSettingsCheck) {
+                nextSettingsCheck = now + 500
                 val settings = config.settings()
+                glassEnabled = settings.phoneLiquidGlassEnabled
                 adaptiveForeground = settings.glassAdaptiveForegroundEnabled
                 bottomGapDp = dev.amenhancer.module.model.ModuleSettings.normalizePhoneLiquidGlassBottomGapDp(
                     settings.phoneLiquidGlassBottomGapDp)
@@ -144,7 +157,7 @@ internal class FragmentTabletGlassSession(
             if (configuration != root.resources.configuration) {
                 configuration = Configuration(root.resources.configuration)
             }
-            if (!config.settings().phoneLiquidGlassEnabled || !eligible()) {
+            if (!glassEnabled || !eligible()) {
                 if (overlay != null) scheduleRemove()
                 return@safely
             }
@@ -269,7 +282,11 @@ internal class FragmentTabletGlassSession(
             // The default 24dp shadow extends 48dp plus its 4dp offset. Fade the
             // padded Compose layer, not the smaller capsule/hit rectangle: fractional
             // View alpha on that rectangle clips the shadow before the tabs fade.
-            val glass = GlassHostView(context, bleedDp = if (navigation) 64 else 32).apply {
+            val glass = GlassHostView(
+                context,
+                bleedDp = if (navigation) 64 else 32,
+                traceName = if (navigation) "AM++/tablet/nav" else "AM++/tablet/mini",
+            ).apply {
                 if (navigation) contentAlpha = 0f else alpha = 0f
                 importantForAccessibility = if (navigation) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -492,7 +509,10 @@ internal class FragmentTabletGlassSession(
             captureWait.timedOut(0L, false)
             listOfNotNull(navigation, mini).forEach(::release)
             backdrop?.setCaptureEnabled(false)
-        } else root.invalidate()
+        } else {
+            nextSettingsCheck = 0L
+            root.invalidate()
+        }
     }
 
     private fun updateMiniForeground(enabled: Boolean) {

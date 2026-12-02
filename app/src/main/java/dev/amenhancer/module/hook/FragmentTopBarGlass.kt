@@ -151,7 +151,7 @@ internal class FragmentTopBarGlass(
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             root.addView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            overlay = this
+            this@FragmentTopBarGlass.overlay = this
             tree = root.viewTreeObserver.also { it.addOnPreDrawListener(this@FragmentTopBarGlass) }
         }
         return Cluster(actions, parent)
@@ -190,7 +190,7 @@ internal class FragmentTopBarGlass(
                     TopBarActionMenus(menu, backdrop, accent)
                 }
             }
-            parent.addView(this, FrameLayout.LayoutParams(1, 1))
+            this@Cluster.parent.addView(this, FrameLayout.LayoutParams(1, 1))
             foreground(this@FragmentTopBarGlass.foreground)
         }
 

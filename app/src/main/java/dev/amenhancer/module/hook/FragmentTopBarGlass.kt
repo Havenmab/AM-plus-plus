@@ -36,6 +36,7 @@ internal class FragmentTopBarGlass(
     private val root: ViewGroup,
     private val context: Context,
     private val backdrop: ViewBackdrop,
+    private val onMenuOpened: () -> Unit,
 ) : TopBarActionPresenter, ViewTreeObserver.OnPreDrawListener, AutoCloseable {
     private var host: HostSubscription? = null
     private var overlay: FrameLayout? = null
@@ -48,27 +49,57 @@ internal class FragmentTopBarGlass(
     private var foreground = true
     private var pageVisible = true
     private var pendingActions = emptyList<TopBarAction>()
+    private var retainedBack: TopBarAction? = null
     private var closed = false
     private var failurePending = false
     private val position = IntArray(2)
+    private val touchOrigin = IntArray(2)
     private val origin = IntArray(2)
     private val windowOrigin = IntArray(2)
     private val visible = Rect()
     private val marginResource = root.resources.getIdentifier("endMargin", "dimen", root.context.packageName)
     private var leftEdge = 0
     private var rightEdge = 0
+    private var topInset = 0
 
     val needsBackdrop: Boolean
         get() = foreground && pageVisible && !closed && (leading != null || trailing != null)
 
-    private val applyActions = Runnable {
+    val menuOpen: Boolean get() = leading?.menuOpen == true || trailing?.menuOpen == true
+
+    fun containsTouchOrigin(event: MotionEvent): Boolean {
+        val parent = overlay ?: return false
+        parent.getLocationOnScreen(touchOrigin)
+        val x = event.rawX - touchOrigin[0]
+        val y = event.rawY - touchOrigin[1]
+        return leading?.hit(x, y) == true || trailing?.hit(x, y) == true
+    }
+
+    private val releaseBack = Runnable {
+        retainedBack = null
+        applyPendingActions()
+    }
+    private val applyActions = Runnable(::applyPendingActions)
+
+    private fun applyPendingActions() {
         if (!closed && !failurePending) safely {
             val rtl = root.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            val (start, end) = pendingActions.sortedBy {
+            val ordered = pendingActions.sortedBy {
                 it.anchor.getLocationInWindow(position)
                 if (rtl) -position[0] else position[0]
-            }.partition { it.icon == TopBarActionIcon.Back || it.icon == TopBarActionIcon.Sidebar }
-            leading = updateCluster(leading, start, alignEnd = false)
+            }
+            val (start, end) = ordered.partition { it.icon == TopBarActionIcon.Back || it.icon == TopBarActionIcon.Sidebar }
+            val back = start.firstOrNull { it.icon == TopBarActionIcon.Back }
+            if (back != null) {
+                root.removeCallbacks(releaseBack)
+                retainedBack = back
+            } else if (retainedBack?.enabled == true) {
+                // The destination may compose its controls after its fragment first lays out.
+                retainedBack = retainedBack?.copy(enabled = false)
+                root.postDelayed(releaseBack, BACK_HANDOFF_MS)
+            }
+            val handoff = retainedBack?.takeIf { back == null && start.isEmpty() }
+            leading = updateCluster(leading, if (handoff == null) start else listOf(handoff), alignEnd = false)
             trailing = updateCluster(trailing, end, alignEnd = true)
             root.invalidate()
         }
@@ -112,7 +143,7 @@ internal class FragmentTopBarGlass(
                 trailing?.owns(menu.anchor) == true -> trailing
                 else -> null
             }
-            cluster?.showMenu(menu) == true
+            (cluster?.showMenu(menu) == true).also { if (it) onMenuOpened() }
         }.getOrElse { fail(it); false }
     }
 
@@ -132,6 +163,7 @@ internal class FragmentTopBarGlass(
                 else (16 * root.resources.displayMetrics.density).roundToInt()
             leftEdge = maxOf(0, windowOrigin[0] + (insets?.left ?: 0) - origin[0]) + margin
             rightEdge = minOf(parent.width, windowOrigin[0] + window.width - (insets?.right ?: 0) - origin[0]) - margin
+            topInset = (insets?.top ?: 0) + windowOrigin[1] - origin[1]
             leading?.position()
             trailing?.position()
         }
@@ -186,6 +218,7 @@ internal class FragmentTopBarGlass(
         private var actions by mutableStateOf(initial)
         val hasActions get() = actions.isNotEmpty()
         private val menu = TopBarMenuPresenter()
+        val menuOpen get() = menu.request != null
         private val bounds = Rect()
         private var sizeDp by mutableStateOf(44.dp)
         private var drawn = false
@@ -193,6 +226,8 @@ internal class FragmentTopBarGlass(
         private var nativeHidden: Boolean? = null
         private var touchWidth = 0
         private var islandWidth = 0
+        private var backCenter: Int? = null
+        private var backConfiguration: Configuration? = null
         val glass = GlassHostView(context, bleedDp = 32, traceName = "AM++/topBar", retainTouchStream = true).apply {
             contentAlpha = .001f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -233,25 +268,29 @@ internal class FragmentTopBarGlass(
             menu.dismissUnless { anchor -> next.any { it.anchor === anchor } }
             next.forEach { action ->
                 nativeHidden?.let(action.setNativeHidden)
-                action.setReplaced(replacing)
+                action.setReplaced(replacing && action.enabled)
             }
             actions = next
         }
 
-        fun owns(anchor: View): Boolean = replacing && actions.any { it.anchor === anchor }
+        fun owns(anchor: View): Boolean = replacing && actions.any { it.anchor === anchor && it.enabled }
 
         fun showMenu(model: TopBarMenu): Boolean = menu.show(model.anchor, model)
 
         fun hit(x: Float, y: Float): Boolean {
             val atRight = alignEnd != (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
             val left = glass.translationX + if (atRight) glass.width - touchWidth else 0
-            return hasActions && replacing && !failurePending && x >= left && x < left + touchWidth &&
+            return actions.any { it.enabled } && replacing && !failurePending && x >= left && x < left + touchWidth &&
                 y >= glass.translationY && y < glass.translationY + glass.height
         }
 
         fun position() {
             if (!hasActions) {
                 touchWidth = 0
+                return
+            }
+            if (actions.singleOrNull() === retainedBack && retainedBack?.enabled == false) {
+                reveal(drawn && backdrop.ready)
                 return
             }
             bounds.setEmpty()
@@ -281,7 +320,19 @@ internal class FragmentTopBarGlass(
             islandWidth = maxOf(islandWidth, touchWidth).coerceAtMost(available)
             val atRight = alignEnd != (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
             val x = if (atRight) rightEdge - islandWidth else leftEdge
-            val y = bounds.centerY() - button / 2
+            val back = actions.firstOrNull { it.icon == TopBarActionIcon.Back }?.anchor
+            val centerY = if (back != null) {
+                if (backConfiguration != configuration || backCenter == null) {
+                    back.getLocationInWindow(position)
+                    backCenter = position[1] - origin[1] + back.height / 2 - topInset
+                    backConfiguration = configuration
+                }
+                checkNotNull(backCenter) + topInset
+            } else {
+                backCenter = null
+                bounds.centerY()
+            }
+            val y = centerY - button / 2
             if (y < 0 || y + button > parent.height) {
                 reveal(false, hideNative = false)
                 return
@@ -313,7 +364,7 @@ internal class FragmentTopBarGlass(
             glass.contentAlpha = if (ready) 1f else .001f
             glass.importantForAccessibility = if (ready) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            actions.forEach { it.setReplaced(ready) }
+            actions.forEach { it.setReplaced(ready && it.enabled) }
         }
 
         override fun close() {
@@ -350,6 +401,8 @@ internal class FragmentTopBarGlass(
         if (closed) return
         closed = true
         root.removeCallbacks(applyActions)
+        root.removeCallbacks(releaseBack)
+        retainedBack = null
         runCatching { host?.close() }.onFailure { report("Releasing toolbar observers", it) }
         host = null
         runCatching { leading?.close() }.onFailure { report("Releasing leading toolbar buttons", it) }
@@ -360,11 +413,18 @@ internal class FragmentTopBarGlass(
     }
 
     companion object {
-        fun attach(root: ViewGroup, backdrop: ViewBackdrop, moduleContext: () -> Context): FragmentTopBarGlass? {
+        private const val BACK_HANDOFF_MS = 160L
+
+        fun attach(
+            root: ViewGroup,
+            backdrop: ViewBackdrop,
+            moduleContext: () -> Context,
+            onMenuOpened: () -> Unit = {},
+        ): FragmentTopBarGlass? {
             val build = targetBuild(root.context)
             if (!AppleMusicTopBarFactory.supports(build)) return null
             return runCatching {
-                val presenter = FragmentTopBarGlass(root, moduleContext(), backdrop)
+                val presenter = FragmentTopBarGlass(root, moduleContext(), backdrop, onMenuOpened)
                 val subscription = AppleMusicTopBarFactory.install(root, presenter)
                 if (subscription == null) {
                     presenter.close()

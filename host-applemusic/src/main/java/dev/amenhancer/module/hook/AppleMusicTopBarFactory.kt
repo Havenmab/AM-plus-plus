@@ -69,7 +69,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             runCatching {
                 AppleMusicTopBarMenus(
                     AppleMusicTopBarMenuContract(loader, menuProfile),
-                    ::presentMenu, { currentMenuRequest()?.entry?.anchor }, ::withMenuAnchor, ::classify,
+                    ::presentMenu, ::menuAnchor, ::withMenuAnchor, ::classify,
                 ).install(menuScope)
                 menuScope.activate()
             }.onFailure {
@@ -121,6 +121,17 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
                 }.onFailure { reportToolbarFailure("track toolbar action", it) }
             }
         }, scope, shouldDispatch = { composing?.materialized == false && Looper.myLooper() == Looper.getMainLooper() }))
+        check(ModernXposedRuntime.hookMethod(contract.clickableModifier, object : ModernMethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val action = composing ?: return
+                val entry = action.entry ?: return
+                if (param.args[5] !== action.callback) return
+                runCatching {
+                    // Observe the same host state in composition so fallback restores native clicks.
+                    if (entry.isNativeHidden()) param.result = checkNotNull(param.args[0])
+                }.onFailure { reportToolbarFailure("hide native toolbar hit target", it) }
+            }
+        }, scope, shouldDispatch = { composing?.entry != null && Looper.myLooper() == Looper.getMainLooper() }))
     }
 
     private fun sessionFor(owner: View): Session? {
@@ -134,6 +145,9 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
     private fun classify(context: Context, label: String, action: Any): TopBarActionIcon? =
         currentMenuRequest()?.entry?.session?.icon(context, label, action)
+
+    private fun menuAnchor(icon: TopBarActionIcon): View? =
+        currentMenuRequest()?.takeIf { it.icon == icon }?.entry?.anchor
 
     private fun currentMenuRequest(): MenuRequest? {
         val request = menuRequest ?: return null
@@ -159,9 +173,14 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
     ): Boolean {
         val request = currentMenuRequest() ?: return false
         if (request.icon != icon) return false
-        val accepted = request.entry.session.presenter?.showMenu(TopBarMenu(request.entry.anchor, title, items, onDismiss))
-        if (accepted == true) menuRequest = null
-        return accepted == true
+        menuRequest = null
+        if (items.isEmpty()) return false
+        return runCatching {
+            request.entry.session.presenter?.showMenu(TopBarMenu(request.entry.anchor, title, items, onDismiss)) == true
+        }.getOrElse {
+            reportToolbarFailure("present toolbar menu", it)
+            false
+        }
     }
 
     inner class Session(private val root: ViewGroup, owner: Any, private val onClose: () -> Unit) :
@@ -256,7 +275,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
                 Entry(this, root.context, action.icon, label, action.callback, holdForPresenter || presenter != null)
             }
             entry.update(action.icon, label, action.callback)
-            return entry.modifier(modifier)
+            return entry.modifier(modifier).also { action.entry = entry }
         }
 
         fun entryFor(anchor: View): Entry? = actions.values.asSequence()
@@ -423,6 +442,8 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             nativeHidden = hidden
         }
 
+        fun isNativeHidden(): Boolean = contract.isNativeHidden(state)
+
         fun setReplaced(active: Boolean) {
             if (!released) replaced = active
         }
@@ -445,6 +466,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
     data class ButtonComposition(
         val session: Session, val owner: View, val icon: TopBarActionIcon, val label: String, val callback: Any,
         var materialized: Boolean = false,
+        var entry: Entry? = null,
     )
 
     private data class MenuRequest(val entry: Entry, val icon: TopBarActionIcon, val expiresAt: Long)

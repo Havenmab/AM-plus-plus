@@ -5,6 +5,8 @@ import android.view.View
 enum class TopBarActionIcon {
     Back, More, Share, List, Grid, Filter, Sort, Copy, Add, Favorite, Download, Remove, Edit,
     Collaborate, Pin, Search, Check, Sidebar, Settings, Account, NewPlaylist,
+    Song, Artist, Album, Playlist, Video, Title, Calendar, Recent, PlayNext, AddToQueue, Report,
+    SuggestLess, StarFilled, Unpin, Message, Radio, Credits, RemoveDownload, Show, Hide,
 }
 
 /** The attached anchor represents the host control bounds and tracks its placement. */

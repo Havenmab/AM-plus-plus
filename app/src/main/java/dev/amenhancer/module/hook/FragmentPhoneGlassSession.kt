@@ -29,6 +29,7 @@ internal class FragmentPhoneGlassSession(
     private var toolbarAttempted = false
     private var toolbarAccent = surface.snapshot().accentColor
     override val pageToolbarNeedsBackdrop: Boolean get() = pageToolbar?.needsBackdrop == true
+    override val pageToolbarMenuOpen: Boolean get() = pageToolbar?.menuOpen == true
     private val hooks = native.observeGlass(object : FragmentPhoneGlassCallbacks {
         override val replacing get() = activated && !closed
         override fun alpha(view: View, value: Float) = redirectedLayerAlpha(view, value)
@@ -134,6 +135,9 @@ internal class FragmentPhoneGlassSession(
     override fun observeContentTouch(event: MotionEvent): Boolean? =
         super<PhoneGlassSession>.observeContentTouch(event)
 
+    override fun pageToolbarTouchOrigin(event: MotionEvent): Boolean =
+        pageToolbar?.containsTouchOrigin(event) == true
+
     private fun reconcileNativeMaterials() {
         // BlurView can reuse a recorded RenderNode without entering draw(). Own the actual
         // native alpha too, so a resume-time setAlpha(1) cannot reveal it behind the glass.
@@ -168,7 +172,11 @@ internal class FragmentPhoneGlassSession(
         toolbarAttempted = true
         root.post {
             val source = backdrop ?: return@post
-            if (!closed) pageToolbar = FragmentTopBarGlass.attach(root, source, ::moduleContext)
+            if (!closed) {
+                pageToolbar = FragmentTopBarGlass.attach(
+                    root, source, ::moduleContext, onMenuOpened = ::resetPageCollapseInput,
+                )
+            }
         }
     }
 

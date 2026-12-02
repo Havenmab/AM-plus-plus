@@ -1,6 +1,8 @@
 package dev.amenhancer.module.hook
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -28,9 +31,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionHost
+import io.github.neoruaa.glasmio.glass.ToolbarActionTransform
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sqrt
 
-private const val ToolbarDamping = .82f
-private const val ToolbarStiffness = 228f
+// Same geometry spring as the shared headers in GlasmioNavigationScaffold.
+private const val ToolbarDamping = .75f
+private const val ToolbarStiffness = 228.1251f
+
+private fun pulseStiffness(seconds: Float): Float = (4 * PI * PI / (seconds * seconds)).toFloat()
 
 private data class ActionKey(val icon: TopBarActionIcon, val occurrence: Int)
 private data class ActionSlot(val action: TopBarAction, val index: Int)
@@ -64,14 +77,35 @@ internal fun TopBarActionLayout(
     val button = with(density) { buttonSize.roundToPx() }
     val step = button + with(density) { 8.dp.roundToPx() }
     val targetWidth = if (actions.isEmpty()) 0 else button + step * actions.lastIndex
-    val width by animateIntAsState(
-        targetWidth, spring(dampingRatio = ToolbarDamping, stiffness = ToolbarStiffness),
+    val width by animateFloatAsState(
+        targetWidth.toFloat(), spring(dampingRatio = ToolbarDamping, stiffness = ToolbarStiffness),
     )
     val atRight = alignEnd != (LocalLayoutDirection.current == LayoutDirection.Rtl)
     var containerWidth by remember { mutableIntStateOf(0) }
     var containerHeight by remember { mutableIntStateOf(0) }
-    val empty = slots.isEmpty() && width == 0
+    val empty = slots.isEmpty() && width <= 0f
     LaunchedEffect(empty) { if (empty) currentOnEmpty() }
+    val actionKeys = active.keys.toList()
+    var previousKeys by remember { mutableStateOf(actionKeys) }
+    val horizontalPulse = remember { Animatable(0f) }
+    val verticalPulse = remember { Animatable(0f) }
+    LaunchedEffect(actionKeys) {
+        val previous = previousKeys
+        previousKeys = actionKeys
+        if (alignEnd && previous.isNotEmpty() && actionKeys.isNotEmpty() && previous != actionKeys) {
+            coroutineScope {
+                launch { horizontalPulse.bounce(.142f, .5f) }
+                launch { verticalPulse.bounce(.113f, .584f) }
+            }
+        } else {
+            horizontalPulse.snapTo(0f)
+            verticalPulse.snapTo(0f)
+        }
+    }
+    val pulseLimit = with(density) { 16.dp.toPx() }
+    val visualWidth = { width.coerceIn(0f, containerWidth.toFloat()) }
+    val visualLeft = { if (atRight) containerWidth - visualWidth() else 0f }
+    val visualTop = { (containerHeight - button) / 2f }
 
     GlasmioToolbarActionHost(
         modifier = Modifier.fillMaxSize().onSizeChanged {
@@ -79,10 +113,21 @@ internal fun TopBarActionLayout(
             containerHeight = it.height
         },
         presentationBounds = {
-            val extent = width.coerceIn(0, containerWidth).toFloat()
-            val left = if (atRight) containerWidth - extent else 0f
-            val top = (containerHeight - button) / 2f
+            val extent = visualWidth()
+            val left = visualLeft()
+            val top = visualTop()
             Rect(left, top, left + extent, top + button)
+        },
+        presentationTransform = {
+            val extent = visualWidth()
+            val scaleX = toolbarPulseScale(horizontalPulse.value, extent, pulseLimit)
+            val scaleY = toolbarPulseScale(verticalPulse.value, button.toFloat(), pulseLimit)
+            ToolbarActionTransform(
+                scaleX = scaleX,
+                scaleY = scaleY,
+                translationX = (visualLeft() + extent / 2f) * (1f - scaleX),
+                translationY = (visualTop() + button / 2f) * (1f - scaleY),
+            )
         },
     ) {
         val positions = slots.map { (id, slot) ->
@@ -99,7 +144,9 @@ internal fun TopBarActionLayout(
                 slots.forEach { (id, slot) ->
                     key(id) {
                         val live = id in active
-                        val visibility = remember { Animatable(0f) }
+                        val visibility = remember {
+                            Animatable(if (live && slot.action.icon == TopBarActionIcon.Back) 1f else 0f)
+                        }
                         LaunchedEffect(live) {
                             visibility.animateTo(
                                 if (live) 1f else 0f,
@@ -108,7 +155,12 @@ internal fun TopBarActionLayout(
                             if (id !in current) retained.remove(id)
                         }
                         Box(
-                            Modifier.graphicsLayer { alpha = visibility.value.coerceIn(0f, 1f) }
+                            Modifier.graphicsLayer {
+                                val progress = visibility.value.coerceIn(0f, 1f)
+                                alpha = progress
+                                scaleX = .2f + .8f * progress
+                                scaleY = scaleX
+                            }
                                 .then(if (live) Modifier else Modifier.clearAndSetSemantics {}),
                         ) {
                             content(if (live) slot.action else slot.action.copy(enabled = false))
@@ -128,3 +180,17 @@ internal fun TopBarActionLayout(
         }
     }
 }
+
+/** Rise quickly, then return from the current position and velocity. */
+private suspend fun Animatable<Float, AnimationVector1D>.bounce(holdSeconds: Float, returnDamping: Float) = coroutineScope {
+    val rise = launch {
+        animateTo(1f, spring(dampingRatio = .5f, stiffness = pulseStiffness(.292f)))
+    }
+    delay((holdSeconds * 1000).toLong())
+    val returnVelocity = velocity
+    rise.cancelAndJoin()
+    animateTo(0f, spring(dampingRatio = returnDamping, stiffness = ToolbarStiffness), initialVelocity = returnVelocity)
+}
+
+private fun toolbarPulseScale(progress: Float, size: Float, limit: Float): Float =
+    1f + (sqrt(minOf(1.2f, 1f + limit / size.coerceAtLeast(1f))) - 1f) * progress.coerceAtLeast(0f)

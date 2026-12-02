@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -273,12 +274,12 @@ private fun TopBarActionMenus(
                                 title = item.label.toString(),
                                 onClick = { request.select(item, close) },
                                 modifier = if (item.selected) Modifier.semantics { selected = true } else Modifier,
-                                systemName = if (item.selected) "checkmark" else icon,
-                                iconTint = accent.takeIf { item.selected },
+                                systemName = icon ?: "checkmark".takeIf { item.selected },
+                                iconTint = accent.takeIf { item.selected && icon == null },
                                 backdrop = childBackdrop,
                                 enabled = item.enabled,
-                                trailing = if (item.selected && icon != null && icon != "checkmark") {
-                                    { SfIcon(systemName = icon, contentDescription = null, size = 20.dp) }
+                                trailing = if (item.selected && icon != null) {
+                                    { SfIcon("checkmark", contentDescription = null, size = 16.dp, tint = accent) }
                                 } else null,
                             )
                         }
@@ -294,7 +295,20 @@ private fun TopBarMenuItem.cascadingItem(request: TopBarMenuPresenter.Request, a
         title = label.toString(),
         systemName = icon?.systemName,
         icon = if (selected) {
-            { SfIcon("checkmark", contentDescription = null, size = 20.dp, tint = accent) }
+            {
+                val name = icon?.systemName
+                if (name == null) {
+                    SfIcon("checkmark", contentDescription = null, size = 20.dp, tint = accent)
+                } else {
+                    Box(Modifier.size(20.dp)) {
+                        SfIcon(name, contentDescription = null, size = 17.dp, modifier = Modifier.align(Alignment.TopStart))
+                        SfIcon(
+                            "checkmark", contentDescription = null, size = 9.dp, tint = accent,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
+                }
+            }
         } else null,
         children = children.map { it.cascadingItem(request, accent) },
         enabled = enabled,

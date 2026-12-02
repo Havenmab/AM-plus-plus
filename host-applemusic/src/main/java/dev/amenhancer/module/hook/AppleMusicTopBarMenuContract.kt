@@ -67,7 +67,11 @@ internal class AppleMusicTopBarMenuContract(loader: ClassLoader, names: JSONObje
     val libraryDropdownContext = members.field("libraryDropdownContext")
     val libraryDropdownAccount = members.field("libraryDropdownAccount")
 
-    val composeContentArgument = names.getInt("composeContentArgument")
+    val composeSheetContentArgument = names.getInt("composeSheetContentArgument").also { index ->
+        check(presentComposeSheet.parameterTypes[index].isAssignableFrom(composeViewModel.declaringClass)) {
+            "Library sheet content callback does not match the profiled parameter"
+        }
+    }
     val actionSort = names.getInt("actionSort")
     val actionFilter = names.getInt("actionFilter")
     val allItems = names.getInt("allItems")

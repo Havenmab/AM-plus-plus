@@ -11,7 +11,7 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
     private val members = FragmentProfileMembers(
         loader, names.getJSONObject("members"), "topBarActions.members",
         FragmentMemberRequirements(
-            methods = setOf("button", "materialize", "local", "slotKey", "positioned", "graphicsLayer", "setAlpha", "mutableState",
+            methods = setOf("button", "clickableModifier", "materialize", "local", "slotKey", "positioned", "graphicsLayer", "setAlpha", "mutableState",
                 "getState", "setState", "invokeClick", "isAttached", "size", "localToWindow", "childManager", "fragmentView"),
             fields = setOf("localView", "unit", "sortCallbackVariant", "buttonContent", "buttonLabel", "primaryFragment"),
         ),
@@ -42,6 +42,7 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
     private val callbackClass = positioned.parameterTypes[1]
     private val callbackLoader = callbackClass.classLoader
     val button = members.method("button")
+    val clickableModifier = members.method("clickableModifier")
     val materialize = members.method("materialize")
     val pageContainer = names.getString("pageContainer")
 
@@ -92,9 +93,11 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
         setState.invoke(state, hidden)
     }
 
+    fun isNativeHidden(state: Any): Boolean = getState.invoke(state) == true
+
     fun wrap(modifier: Any, state: Any, onPosition: (Any) -> Unit): Any {
         val geometry = callback(onPosition)
-        val graphics = callback { scope -> alpha.invoke(scope, if (getState.invoke(state) == true) 0f else 1f) }
+        val graphics = callback { scope -> alpha.invoke(scope, if (isNativeHidden(state)) 0f else 1f) }
         val tracked = positioned.invoke(null, modifier, geometry)
         return checkNotNull(graphicsLayer.invoke(null, tracked, graphics))
     }

@@ -139,8 +139,9 @@ internal open class PhoneGlassSession(
     protected var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
         private set
     protected open val pageToolbarNeedsBackdrop: Boolean get() = false
+    protected open val pageToolbarMenuOpen: Boolean get() = false
     private val barCollapse = GlassBarCollapseController(activity, hostBinding,
-        inputActive = { activated && !closed && isCollapsed }, failure = ::scheduleFailure)
+        inputActive = { activated && !closed && isCollapsed && !pageToolbarMenuOpen }, failure = ::scheduleFailure)
     private val collapseSupported: Boolean get() = !geometry.sideBySide && hostBinding.supportsScrollCollapse
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
         scanNeeded = true; hierarchyDirty = true; hostBinding.invalidateViews()
@@ -968,13 +969,18 @@ internal open class PhoneGlassSession(
     /** Observes one root event; the host still owns dispatch and every native mini control. */
     open fun observeContentTouch(event: MotionEvent): Boolean? {
         barCollapse.observeTouch(event) {
-            GlassBarTouchRegions.mini(event, barCollapse.progress, miniRoot, miniContent, miniGlass) ||
+            pageToolbarTouchOrigin(event) ||
+                GlassBarTouchRegions.mini(event, barCollapse.progress, miniRoot, miniContent, miniGlass) ||
                 GlassBarTouchRegions.navigation(event, navGlass, barCollapse.progress, density,
                     hostConfiguration.layoutDirection == View.LAYOUT_DIRECTION_RTL, tabs.size,
                     hasDetachedSearch, barCollapse.appearance)
         }
         return null
     }
+
+    protected open fun pageToolbarTouchOrigin(event: MotionEvent): Boolean = false
+
+    protected fun resetPageCollapseInput() = barCollapse.resetInput()
 
     override fun observeTouch(event: MotionEvent) {
         if (!activated) return

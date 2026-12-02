@@ -15,7 +15,7 @@ import java.util.IdentityHashMap
 internal class AppleMusicTopBarMenus(
     private val contract: AppleMusicTopBarMenuContract,
     private val present: (TopBarActionIcon, CharSequence?, List<TopBarMenuItem>, () -> Unit) -> Boolean,
-    private val anchorView: () -> View?,
+    private val anchorView: (TopBarActionIcon) -> View?,
     private val withMenuAnchor: (View, TopBarActionIcon, () -> Unit) -> Unit,
     private val classifyAction: (Context, String, Any) -> TopBarActionIcon?,
 ) {
@@ -29,8 +29,8 @@ internal class AppleMusicTopBarMenus(
         install(scope, contract.presentComposeSheet, ::showComposeMenu)
         install(scope, contract.presentLibraryPopup, ::showLibraryPopup)
         install(scope, contract.presentComposeDropdown, ::showComposeDropdown)
-        installDialogCapture(scope, contract.createShareView, ::showShare)
-        installDialogCapture(scope, contract.createMoreView, ::showMore)
+        installDialogCapture(scope, contract.createShareView, TopBarActionIcon.Share, ::showShare)
+        installDialogCapture(scope, contract.createMoreView, TopBarActionIcon.More, ::showMore)
         installPlaylistSort(scope)
         installDialogLifecycle(scope)
         scope.onClose {
@@ -58,21 +58,21 @@ internal class AppleMusicTopBarMenus(
     }
 
     private fun showComposeMenu(args: Array<Any?>): Boolean {
-        val context = anchorView()?.context ?: return false
-        val slot = args.getOrNull(contract.composeContentArgument) ?: return false
-        if (!contract.composeMenuContent.declaringClass.isInstance(slot)) return false
-        val content = contract.composeMenuContent.get(slot) ?: return false
+        val content = args.getOrNull(contract.composeSheetContentArgument) ?: return false
         if (content.javaClass != contract.composeViewModel.declaringClass) return false
-        val model = contract.composeViewModel.get(content) ?: return false
-        if (!contract.getSortOptions.declaringClass.isInstance(model)) return false
         val state = contract.composeMenuState.get(null) ?: return false
         val menuId = contract.getMenuState.invoke(state)
-        val (icon, rows) = when (menuId) {
-            contract.actionFilter -> TopBarActionIcon.Filter to filterRows(context, content, model)
-            contract.actionSort -> TopBarActionIcon.Sort to sortRows(context, content, model)
+        val icon = when (menuId) {
+            contract.actionFilter -> TopBarActionIcon.Filter
+            contract.actionSort -> TopBarActionIcon.Sort
             else -> return false
         }
-        if (rows.isEmpty() || !present(icon, null, rows) {}) return false
+        val context = anchorView(icon)?.context ?: return false
+        val rows = runCatching {
+            val model = contract.getSortOptions.declaringClass.cast(checkNotNull(contract.composeViewModel.get(content)))
+            if (icon == TopBarActionIcon.Filter) filterRows(context, content, model) else sortRows(context, content, model)
+        }.onFailure { reportFailure("read library sheet options", it) }.getOrDefault(emptyList())
+        present(icon, null, rows) {}
         // The host composable is still on the stack. Reset its open state after composition.
         mainHandler.post {
             runCatching {
@@ -89,7 +89,7 @@ internal class AppleMusicTopBarMenus(
         return options.map { row ->
             val option = checkNotNull(row)
             val label = context.getText(contract.getSortLabel.invoke(option) as Int)
-            TopBarMenuItem(label, selected = contract.getSortPosition.invoke(option) == position) {
+            TopBarMenuItem(label, sortOptionIcon(option), selected = contract.getSortPosition.invoke(option) == position) {
                 dispatchSelection(action, option)
             }
         }
@@ -100,7 +100,11 @@ internal class AppleMusicTopBarMenus(
         val allItemsLabel = contract.getAllItemsLabel.invoke(model) as? Int ?: return emptyList()
         val favoritesSelected = contract.isFavoritesSelected.invoke(model) as Boolean
         return listOf(
-            TopBarMenuItem(context.getText(allItemsLabel), selected = !favoritesSelected) {
+            TopBarMenuItem(
+                context.getText(allItemsLabel),
+                allItemsIcon(context.resources.getResourceEntryName(allItemsLabel)),
+                selected = !favoritesSelected,
+            ) {
                 dispatchSelection(action, contract.allItems)
             },
             TopBarMenuItem(context.getText(contract.favoritesLabel), TopBarActionIcon.Favorite, selected = favoritesSelected) {
@@ -109,56 +113,85 @@ internal class AppleMusicTopBarMenus(
         )
     }
 
+    private fun allItemsIcon(resourceName: String): TopBarActionIcon? = when (resourceName) {
+        "all_playlists", "library_filter_all_made_for_you" -> TopBarActionIcon.Playlist
+        "library_filter_all_albums", "library_filter_all_compilations" -> TopBarActionIcon.Album
+        "library_filter_all_artists" -> TopBarActionIcon.Artist
+        "library_filter_all_music_videos" -> TopBarActionIcon.Video
+        "library_filter_all_songs" -> TopBarActionIcon.Song
+        else -> null
+    }
+
+    private fun sortOptionIcon(option: Any): TopBarActionIcon? = when ((option as? Enum<*>)?.name) {
+        "TITLE", "BY_TITLE" -> TopBarActionIcon.Title
+        "ARTIST", "BY_ARTIST" -> TopBarActionIcon.Artist
+        "ALBUM" -> TopBarActionIcon.Album
+        "PLAYLIST_ORDER", "BY_PLAYLIST_TYPE" -> TopBarActionIcon.Playlist
+        "RELEASE_DATE", "BY_OLDEST_FIRST", "BY_NEWEST_FIRST" -> TopBarActionIcon.Calendar
+        "BY_RECENTLY_ADDED", "BY_RECENTLY_PLAYED", "BY_RECENTLY_UPDATED" -> TopBarActionIcon.Recent
+        "BY_RECENTLY_DOWNLOADED" -> TopBarActionIcon.Download
+        else -> null
+    }
+
     private fun dispatchSelection(action: Any, option: Any) {
         runCatching { contract.invokeSelection.invoke(action, option) }
             .onFailure { reportFailure("select library option", it) }
     }
 
     private fun showLibraryPopup(args: Array<Any?>): Boolean {
-        val context = anchorView()?.context ?: return false
+        val icon = TopBarActionIcon.Sort
+        val context = anchorView(icon)?.context ?: return false
         val callback = args.getOrNull(3) ?: return false
         if (callback.javaClass != contract.clickLibraryRow.declaringClass) return false
-        val rows = args.getOrNull(2) as? List<*> ?: return false
-        if (rows.isEmpty()) return false
-        val items = rows.map { nativeRow ->
-            val row = checkNotNull(nativeRow)
-            val label = contract.libraryRowLabel.get(row) as? CharSequence ?: return false
-            val id = contract.libraryRowId.getInt(row)
-            val icon = TopBarActionIcon.Favorite.takeIf { id == contract.favorites }
-            TopBarMenuItem(label, icon, selected = contract.libraryRowSelected.getBoolean(row)) {
-                runCatching {
-                    // The verified callback uses this window only to dismiss it after dispatch.
-                    contract.clickLibraryRow.invoke(callback, row, PopupWindow(context))
-                }.onFailure { reportFailure("select library option", it) }
+        val items = runCatching {
+            val rows = args[2] as List<*>
+            rows.map { nativeRow ->
+                val row = checkNotNull(nativeRow)
+                val label = contract.libraryRowLabel.get(row) as CharSequence
+                val rowIcon = when (contract.libraryRowId.getInt(row)) {
+                    contract.favorites -> TopBarActionIcon.Favorite
+                    contract.allItems -> TopBarActionIcon.Song
+                    else -> null
+                }
+                TopBarMenuItem(label, rowIcon, selected = contract.libraryRowSelected.getBoolean(row)) {
+                    runCatching {
+                        // The verified callback uses this window only to dismiss it after dispatch.
+                        contract.clickLibraryRow.invoke(callback, row, PopupWindow(context))
+                    }.onFailure { reportFailure("select library option", it) }
+                }
             }
-        }
-        return present(TopBarActionIcon.Sort, null, items) {}
+        }.onFailure { reportFailure("read library popup options", it) }.getOrDefault(emptyList())
+        present(icon, null, items) {}
+        return true
     }
 
     private fun showComposeDropdown(args: Array<Any?>): Boolean {
-        val anchor = anchorView() ?: return false
+        val anchor = anchorView(TopBarActionIcon.More) ?: return false
         val state = args.getOrNull(0) ?: return false
         val slot = args.getOrNull(2) ?: return false
         val content = contract.composeMenuContent.get(slot) ?: return false
         if (contract.isDropdownExpanded.invoke(state) != true) return false
-        val library = content.javaClass == contract.libraryDropdownRows.declaringClass
-        val rows = when (content.javaClass) {
-            contract.libraryDropdownRows.declaringClass -> (contract.libraryDropdownRows.get(content) as? List<*>).orEmpty()
-            contract.dropdownRows.declaringClass -> contract.dropdownRows.get(content) as? List<*> ?: return false
+        val rowsField = when (content.javaClass) {
+            contract.libraryDropdownRows.declaringClass -> contract.libraryDropdownRows
+            contract.dropdownRows.declaringClass -> contract.dropdownRows
             else -> return false
         }
-        val items = rows.mapTo(ArrayList()) { row ->
-            val label = contract.dropdownRowLabel.get(row) as? String ?: return false
-            val action = contract.dropdownRowAction.get(row) ?: return false
-            val icon = classifyAction(anchor.context, label, action)
-            TopBarMenuItem(label, icon) {
-                runCatching {
-                    dispatchAnchored(anchor, icon) { contract.invokeDropdownAction.invoke(action) }
-                }.onFailure { reportFailure("select toolbar dropdown item", it) }
+        val items = runCatching {
+            val rows = (rowsField.get(content) as? List<*>).orEmpty()
+            rows.mapTo(ArrayList()) { row ->
+                val label = contract.dropdownRowLabel.get(row) as String
+                val action = checkNotNull(contract.dropdownRowAction.get(row))
+                val icon = classifyAction(anchor.context, label, action)
+                TopBarMenuItem(label, icon) {
+                    runCatching {
+                        dispatchAnchored(anchor, icon) { contract.invokeDropdownAction.invoke(action) }
+                    }.onFailure { reportFailure("select toolbar dropdown item", it) }
+                }
+            }.also { menuItems ->
+                if (rowsField === contract.libraryDropdownRows) appendLibrarySettings(content, menuItems)
             }
-        }
-        if (library) appendLibrarySettings(content, items)
-        if (items.isEmpty() || !present(TopBarActionIcon.More, null, items) {}) return false
+        }.onFailure { reportFailure("read toolbar dropdown options", it) }.getOrDefault(emptyList())
+        present(TopBarActionIcon.More, null, items) {}
         mainHandler.post {
             runCatching { contract.setDropdownExpanded.invoke(state, false) }
                 .onFailure { reportFailure("close toolbar dropdown", it) }
@@ -186,15 +219,24 @@ internal class AppleMusicTopBarMenus(
     private fun installDialogCapture(
         scope: HookRegistrationScope,
         method: Method,
-        show: (Any, View) -> Unit,
+        icon: TopBarActionIcon,
+        show: (Any, View) -> Boolean,
     ) {
         val hook = object : ModernMethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val fragment = param.thisObject ?: return
                 if (Looper.myLooper() != Looper.getMainLooper() || fragment.javaClass != method.declaringClass) return
-                val anchor = anchorView() ?: return
+                val anchor = anchorView(icon) ?: return
                 if (param.throwable != null || param.result !is View) return
-                runCatching { show(fragment, anchor) }.onFailure { reportFailure("show action sheet", it) }
+                replacedDialogs.add(fragment)
+                val shown = runCatching { show(fragment, anchor) }.getOrElse {
+                    reportFailure("show action sheet", it)
+                    false
+                }
+                if (!shown) {
+                    present(icon, null, emptyList()) {}
+                    mainHandler.post { dismissDialog(fragment) }
+                }
             }
         }
         check(ModernXposedRuntime.hookMethod(method, hook, scope)) { "Top bar action sheet hook refused for $method" }
@@ -264,20 +306,20 @@ internal class AppleMusicTopBarMenus(
         }
     }
 
-    private fun showShare(fragment: Any, anchor: View) {
-        val binding = contract.shareBinding.get(fragment) ?: return
-        val recycler = contract.shareRecycler.get(binding) ?: return
-        val controller = contract.epoxyController.get(recycler) ?: return
-        val data = contract.getCurrentData.invoke(controller) ?: return
-        val callback = contract.shareCallback.get(controller) ?: return
+    private fun showShare(fragment: Any, anchor: View): Boolean {
+        val binding = contract.shareBinding.get(fragment) ?: return false
+        val recycler = contract.shareRecycler.get(binding) ?: return false
+        val controller = contract.epoxyController.get(recycler) ?: return false
+        val data = contract.getCurrentData.invoke(controller) ?: return false
+        val callback = contract.shareCallback.get(controller) ?: return false
         val header = contract.shareHeaderId.get(null)
         val rowCount = contract.getShareRowCount.invoke(data) as Int
         var title: CharSequence? = null
         val items = ArrayList<TopBarMenuItem>(rowCount)
         for (index in 0 until rowCount) {
-            val row = contract.getShareRow.invoke(data, index) ?: return
+            val row = contract.getShareRow.invoke(data, index) ?: return false
             val id = contract.getCollectionId.invoke(row)
-            val label = contract.getCollectionTitle.invoke(row) as? CharSequence ?: return
+            val label = contract.getCollectionTitle.invoke(row) as? CharSequence ?: return false
             if (id == header) {
                 title = label
                 continue
@@ -285,29 +327,30 @@ internal class AppleMusicTopBarMenus(
             val icon = when (id) {
                 "copyLink" -> TopBarActionIcon.Copy
                 "moreOptions" -> TopBarActionIcon.More
+                "messages", "default.sms" -> TopBarActionIcon.Message
                 else -> null
             }
             items += TopBarMenuItem(label, icon) {
                 dispatchRow(fragment, contract.clickShareRow, callback, index, anchor, row)
             }
         }
-        showDialogMenu(fragment, TopBarActionIcon.Share, title, items)
+        return showDialogMenu(fragment, TopBarActionIcon.Share, title, items)
     }
 
-    private fun showMore(fragment: Any, anchor: View) {
-        val model = contract.moreViewModel.get(fragment) ?: return
-        val data = contract.getActionData.invoke(model) ?: return
-        val callback = contract.moreCallback.get(fragment) ?: return
-        val subject = contract.moreSubject.get(data) ?: return
-        val actions = contract.moreActions.get(data) as? List<*> ?: return
+    private fun showMore(fragment: Any, anchor: View): Boolean {
+        val model = contract.moreViewModel.get(fragment) ?: return false
+        val data = contract.getActionData.invoke(model) ?: return false
+        val callback = contract.moreCallback.get(fragment) ?: return false
+        val subject = contract.moreSubject.get(data) ?: return false
+        val actions = contract.moreActions.get(data) as? List<*> ?: return false
         val shortcuts = (contract.moreShortcuts.get(data) as? List<*>).orEmpty()
         val title = contract.getCollectionTitle.invoke(subject) as? CharSequence
         val type = contract.getCollectionType.invoke(subject) as Int
         val firstAction = if (type in 55..58) 0 else 1
         val items = ArrayList<TopBarMenuItem>(actions.size + shortcuts.size)
         for ((index, action) in (actions + shortcuts).withIndex()) {
-            val row = contract.buildActionRow.invoke(data, anchor.context, action, subject) ?: return
-            val label = contract.getCollectionTitle.invoke(row) as? CharSequence ?: return
+            val row = contract.buildActionRow.invoke(data, anchor.context, action, subject) ?: return false
+            val label = contract.getCollectionTitle.invoke(row) as? CharSequence ?: return false
             val icon = actionIcon(action)
             val enabled = contract.isActionEnabled.invoke(row) as Boolean
             val dispatch = {
@@ -325,7 +368,7 @@ internal class AppleMusicTopBarMenus(
                 dispatchAnchored(anchor, icon, dispatch)
             }
         }
-        showDialogMenu(fragment, TopBarActionIcon.More, title, items)
+        return showDialogMenu(fragment, TopBarActionIcon.More, title, items)
     }
 
     private fun playlistSortRows(context: Context, callback: Any, dispatch: () -> Unit): List<TopBarMenuItem> {
@@ -340,7 +383,7 @@ internal class AppleMusicTopBarMenus(
             contract.getPlaylistSortOption.declaringClass.enumConstants.map { option ->
                 val descriptor = contract.getPlaylistSortOption.invoke(option) as Int
                 val label = context.getText(contract.getPlaylistSortLabel.invoke(option) as Int)
-                TopBarMenuItem(label, selected = descriptor == selected) {
+                TopBarMenuItem(label, sortOptionIcon(option), selected = descriptor == selected) {
                     // The native fragment applies ascending/descending and refreshes the playlist.
                     pendingPlaylistSort = descriptor
                     try {
@@ -356,17 +399,36 @@ internal class AppleMusicTopBarMenus(
         }
     }
 
-    private fun actionIcon(action: Any?): TopBarActionIcon? = when ((action as? Enum<*>)?.name) {
-        "SHARE_ALBUM", "SHARE_PLAYLIST", "SHARE_SONG" -> TopBarActionIcon.Share
-        "SORT_PLAYLIST" -> TopBarActionIcon.Sort
-        "FAVORITE_ITEM", "UNDO_FAVORITE_ITEM" -> TopBarActionIcon.Favorite
-        "DOWNLOAD" -> TopBarActionIcon.Download
-        "ADD_TO_LIBRARY", "ADD_TO_PLAYLIST" -> TopBarActionIcon.Add
-        "EDIT_PLAYLIST" -> TopBarActionIcon.Edit
-        "DELETE_FROM_LIBRARY", "REMOVE", "REMOVE_DOWNLOAD", "REMOVE_FROM_PLAYLIST" -> TopBarActionIcon.Remove
-        "MANAGE_COLLABORATION", "START_COLLABORATION" -> TopBarActionIcon.Collaborate
-        "PIN_ALBUM", "PIN_ARTIST", "PIN_PLAYLIST", "PIN_SONG", "PIN_VIDEO" -> TopBarActionIcon.Pin
-        else -> null
+    private fun actionIcon(action: Any?): TopBarActionIcon? {
+        val name = (action as? Enum<*>)?.name ?: return null
+        return when {
+            name.startsWith("SHARE_") || name == "LOAD_AND_SHARE_LYRICS" -> TopBarActionIcon.Share
+            name.startsWith("REPORT_") || name == "QUERY_CONTEXT_REPORT_A_CONCERN" -> TopBarActionIcon.Report
+            name.startsWith("UNPIN_") -> TopBarActionIcon.Unpin
+            name.startsWith("PIN_") -> TopBarActionIcon.Pin
+            name == "SHOW_ARTIST" || name == "GO_TO_ARTIST_CONCERT" -> TopBarActionIcon.Artist
+            name.startsWith("SHOW_") -> TopBarActionIcon.Show
+            name.startsWith("HIDE_") -> TopBarActionIcon.Hide
+            name.startsWith("EDIT_") -> TopBarActionIcon.Edit
+            else -> when (name) {
+                "SORT_PLAYLIST" -> TopBarActionIcon.Sort
+                "FAVORITE_ITEM", "LOVE", "PLAY_MORE_LIKE_THIS" -> TopBarActionIcon.Favorite
+                "UNDO_FAVORITE_ITEM" -> TopBarActionIcon.StarFilled
+                "SUGGEST_LESS", "UNDO_SUGGEST_LESS", "DISLIKE", "PLAY_LESS_LIKE_THIS" -> TopBarActionIcon.SuggestLess
+                "DOWNLOAD" -> TopBarActionIcon.Download
+                "REMOVE_DOWNLOAD" -> TopBarActionIcon.RemoveDownload
+                "ADD_TO_LIBRARY", "ADD_TO_PLAYLIST" -> TopBarActionIcon.Add
+                "DELETE_FROM_LIBRARY", "REMOVE", "REMOVE_FROM_PLAYLIST", "REMOVE_USER" -> TopBarActionIcon.Remove
+                "MANAGE_COLLABORATION", "START_COLLABORATION", "FOLLOW_PROFILE" -> TopBarActionIcon.Collaborate
+                "PLAY_NEXT" -> TopBarActionIcon.PlayNext
+                "ADD_TO_QUEUE" -> TopBarActionIcon.AddToQueue
+                "CREATE_STATION", "PLAY_ARTIST_STATION_CONCERT" -> TopBarActionIcon.Radio
+                "VIEW_SONG_CREDITS" -> TopBarActionIcon.Credits
+                "SLEEP_TIMER" -> TopBarActionIcon.Recent
+                "ADD_TO_CALENDAR_CONCERT", "LIVE_STATION_VIEW_SCHEDULE" -> TopBarActionIcon.Calendar
+                else -> null
+            }
+        }
     }
 
     private fun dispatchAnchored(anchor: View, icon: TopBarActionIcon?, action: () -> Unit) {
@@ -382,12 +444,7 @@ internal class AppleMusicTopBarMenus(
         icon: TopBarActionIcon,
         title: CharSequence?,
         items: List<TopBarMenuItem>,
-    ) {
-        if (items.isEmpty() || contract.fragmentDialog.get(fragment) !is Dialog) return
-        if (present(icon, title, items) { mainHandler.post { dismissDialog(fragment) } }) {
-            replacedDialogs.add(fragment)
-        }
-    }
+    ): Boolean = present(icon, title, items) { mainHandler.post { dismissDialog(fragment) } }
 
     private fun dispatchRow(fragment: Any, method: Method, callback: Any, index: Int, anchor: View, row: Any) {
         runCatching {

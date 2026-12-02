@@ -6857,6 +6857,20 @@
           "returns": "O0.i",
           "static": true
         },
+        "clickableModifier": {
+          "owner": "K.U",
+          "name": "a",
+          "parameters": [
+            "O0.i",
+            "Q.k",
+            "K.B0",
+            "boolean",
+            "w1.l",
+            "oi.a"
+          ],
+          "returns": "O0.i",
+          "static": true
+        },
         "local": {
           "owner": "z0.n",
           "name": "y",
@@ -7003,7 +7017,7 @@
     }
   },
   "topBarMenus": {
-    "composeContentArgument": 10,
+    "composeSheetContentArgument": 9,
     "actionSort": 2131361921,
     "actionFilter": 2131361899,
     "playlistSortCloseEvent": 0,
@@ -7559,7 +7573,7 @@
     },
     "evidence": {
       "sourceIdentity": "com.apple.android.music / 7.0.3 / 1626",
-      "snapshot": "Library details compose sheet x0.a receives H0.h containing library.fragments.e and the live LibraryDetailsViewModel with both selection callbacks. Native library.fragments.g0 assembles a8.a rows for a8.b.a. Its f0 callback dispatches the original row and dismisses the popup. ActionSheetDialogFragment and its U subclass expose the native More and Share models after onCreateView and keep their row callbacks available until dismissal. Ba.C.b receives H0.h containing Ba.I for compact layouts and Ba.T for the library root. Both dispatch Ba.C$d callbacks; Ba.T adds settings routes through M9.p.c.",
+      "snapshot": "Library details compose sheet x0.a receives library.fragments.e directly at parameter index 9 (oi.l), with the live LibraryDetailsViewModel and selection callbacks. Parameter 10 (H0.h) is its header slot. Native library.fragments.g0 assembles a8.a rows for a8.b.a. Its f0 callback dispatches the original row and dismisses the popup. ActionSheetDialogFragment and its U subclass expose the native More and Share models after onCreateView and keep their row callbacks available until dismissal. Ba.C.b receives H0.h containing Ba.I for compact layouts and Ba.T for the library root. Both dispatch Ba.C$d callbacks; Ba.T adds settings routes through M9.p.c.",
       "runtimeVerified": false
     }
   }

@@ -86,7 +86,9 @@ internal object LayoutInflationRegistry {
             else -> null
         }
         if (exact != null && callbacks.containsKey(exact)) return exact
-        return inferLayoutNameByResourceNames { expected -> hasResourceName(root, expected) }
+        val markers = mutableSetOf<String>()
+        collectLayoutMarkers(root, rootName, markers)
+        return inferLayoutNameByResourceNames(markers::contains)
             ?.takeIf(callbacks::containsKey)
     }
 
@@ -101,13 +103,19 @@ internal object LayoutInflationRegistry {
         else -> null
     }
 
-    private fun hasResourceName(view: View, expected: String): Boolean {
-        if (resourceName(view) == expected) return true
-        val group = view as? ViewGroup ?: return false
-        for (index in 0 until group.childCount) {
-            if (hasResourceName(group.getChildAt(index), expected)) return true
+    private fun collectLayoutMarkers(view: View, name: String?, markers: MutableSet<String>) {
+        // Most inferred layouts are unrelated to the registered player surfaces.
+        // Resolve each resource name once instead of searching the tree for each marker.
+        when (name) {
+            "lyrics_main_content", "recycler_view_gradients", "current_player_item",
+            "mini_player_content", "bottom_navigation", "song_lyrics_word", "song_lyrics_line" ->
+                markers.add(name)
         }
-        return false
+        val group = view as? ViewGroup ?: return
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            collectLayoutMarkers(child, resourceName(child), markers)
+        }
     }
 
     private fun resourceName(view: View): String? {

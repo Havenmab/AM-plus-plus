@@ -116,7 +116,8 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
     private fun callback(block: (Any) -> Unit): Any = Proxy.newProxyInstance(callbackLoader, arrayOf(callbackClass)) { proxy, method, args ->
         when (method.name) {
             "invoke" -> {
-                args?.firstOrNull()?.let(block)
+                runCatching { args?.firstOrNull()?.let(block) }
+                    .onFailure { reportToolbarFailure("update toolbar modifier", it) }
                 unit
             }
             "equals" -> proxy === args?.firstOrNull()

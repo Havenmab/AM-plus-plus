@@ -6807,7 +6807,7 @@
         "sort_options",
         "sort_options_tablet"
       ],
-      "Add": [
+      "NewPlaylist": [
         "new_playlist_button",
         "new_playlist_options_tablet"
       ]

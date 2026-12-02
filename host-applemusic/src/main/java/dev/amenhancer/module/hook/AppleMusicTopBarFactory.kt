@@ -119,7 +119,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
                     param.result = action.session.modifier(action, contract.slotKey(composer), modifier)
                 }.onFailure { reportToolbarFailure("track toolbar action", it) }
             }
-        }, scope, shouldDispatch = { Looper.myLooper() == Looper.getMainLooper() && composing?.materialized == false }))
+        }, scope, shouldDispatch = { composing?.materialized == false && Looper.myLooper() == Looper.getMainLooper() }))
     }
 
     private fun sessionFor(owner: View): Session? {
@@ -174,7 +174,9 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
         private var closed = false
         private var failed = false
         private val position = IntArray(2)
+        private val ownerPosition = IntArray(2)
         private val bounds = Rect()
+        private val visibleOwner = Rect()
         var presenter: TopBarActionPresenter? = null
             private set
 
@@ -243,13 +245,18 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             while (owners.hasNext()) {
                 val (owner, entries) = owners.next()
                 val alive = owner.isAttachedToWindow
+                val visible = alive && owner.isShown && owner.alpha > .001f && owner.getLocalVisibleRect(visibleOwner)
+                if (visible) {
+                    owner.getLocationInWindow(ownerPosition)
+                    visibleOwner.offset(ownerPosition[0] - position[0], ownerPosition[1] - position[1])
+                }
                 val candidates = entries.values.iterator()
                 while (candidates.hasNext()) {
                     val entry = candidates.next()
                     if (!alive || !entry.isAttached()) {
                         entry.release()
                         candidates.remove()
-                    } else if (owner.isShown && entry.position(layer, position, bounds)) {
+                    } else if (visible && entry.position(layer, position, bounds, visibleOwner)) {
                         next += entry.action
                     } else {
                         entry.setReplaced(false)
@@ -329,11 +336,12 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
         fun isAttached(): Boolean = coordinates?.let(contract::isAttached) ?: true
 
-        fun position(layer: FrameLayout, origin: IntArray, bounds: Rect): Boolean {
+        fun position(layer: FrameLayout, origin: IntArray, bounds: Rect, visibleOwner: Rect): Boolean {
             val coordinates = coordinates ?: return false
             if (!contract.bounds(coordinates, bounds)) return false
             bounds.offset(-origin[0], -origin[1])
             if (bounds.left < 0 || bounds.top < 0 || bounds.right > layer.width || bounds.bottom > layer.height) return false
+            if (!visibleOwner.contains(bounds.centerX(), bounds.centerY())) return false
             if (anchor.parent == null) {
                 // This creates no Compose owner and dispatches no touch or accessibility events.
                 layer.addView(anchor, FrameLayout.LayoutParams(bounds.width(), bounds.height()))
@@ -381,7 +389,12 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
     }
 }
 
-private fun reportToolbarFailure(action: String, error: Throwable) {
+private var nextToolbarFailureLogAt = 0L
+
+internal fun reportToolbarFailure(action: String, error: Throwable) {
+    val now = SystemClock.uptimeMillis()
+    if (now < nextToolbarFailureLogAt) return
+    nextToolbarFailureLogAt = now + 5_000L
     Log.w("AMPP-TopBarGlass", "Could not $action", error)
     runCatching { ModernXposedRuntime.log("Could not $action", error) }
 }

@@ -31,6 +31,7 @@ internal val TopBarActionIcon.systemName: String
         TopBarActionIcon.Sidebar -> "sidebar.left"
         TopBarActionIcon.Settings -> "gearshape"
         TopBarActionIcon.Account -> "person.crop.circle"
+        TopBarActionIcon.NewPlaylist -> "text.badge.plus"
     }
 
 /** Vector fallbacks for the toolbar's SF Symbol names when no symbol typeface is supplied. */
@@ -58,6 +59,7 @@ internal object TopBarSymbols : GlasmioIconResolver {
         "sidebar.left" to "M5 5 H19 Q21 5 21 7 V17 Q21 19 19 19 H5 Q3 19 3 17 V7 Q3 5 5 5 Z M9 5 V19",
         "gearshape" to "M10 3 H14 L14.7 5.7 L17 7 L19.8 6.3 L21.8 9.7 L19.8 11.7 V12.3 L21.8 14.3 L19.8 17.7 L17 17 L14.7 18.3 L14 21 H10 L9.3 18.3 L7 17 L4.2 17.7 L2.2 14.3 L4.2 12.3 V11.7 L2.2 9.7 L4.2 6.3 L7 7 L9.3 5.7 Z M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12 Z",
         "person.crop.circle" to "M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 Z M15 9 A3 3 0 1 1 9 9 A3 3 0 1 1 15 9 Z M6 18 Q7.5 14 12 14 Q16.5 14 18 18",
+        "text.badge.plus" to "M3.5 5.5 H20.5 M3.5 11 H12 M3.5 16.5 H10 M17.5 11.5 V20.5 M13 16 H22",
     )
 
     private val vectors = mutableMapOf<String, ImageVector>()

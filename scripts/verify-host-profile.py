@@ -150,6 +150,9 @@ def verify_fragment_contracts(document, classes, failures):
     sections = {name: document.get(name) for name in (
         'fragmentDualPane', 'fragmentLyricsRuntime', 'fragmentKaraokeWidth', 'fragmentTabletVideoHandoff')}
     sections['fragmentChrome.members'] = (document.get('fragmentChrome') or {}).get('members')
+    for name in ('topBarActions', 'topBarMenus'):
+        if name in document:
+            sections[f'{name}.members'] = document[name].get('members')
     pronunciation = document.get('lyricPronunciation')
     if pronunciation is not None:
         sections['lyricPronunciation'] = pronunciation
@@ -306,8 +309,9 @@ def verify_fragment_contracts(document, classes, failures):
                         continue
                     native = classes.get(descriptor(contract['owner']), {})
                     if group == 'fields':
+                        flags = native.get('field_access', {}).get(contract['name'])
                         valid = (native.get('fields', {}).get(contract['name']) == descriptor(contract['type'])
-                                 and not native.get('field_access', {}).get(contract['name'], 8) & 8)
+                                 and flags is not None and bool(flags & 8) == contract.get('static', False))
                     else:
                         name = '<init>' if group == 'constructors' else contract['name']
                         returns = 'V' if group == 'constructors' else descriptor(contract['returns'])

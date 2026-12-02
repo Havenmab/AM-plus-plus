@@ -35,7 +35,9 @@ internal object FragmentGlassRuntime {
         try {
             installation = FragmentChromeFactory.install(activity.classLoader, build, object : FragmentPlayerSurfaceObserver {
                 override fun onPreparing(root: ViewGroup) {
-                    if (submittedHomeFrame && config.settings().phoneLiquidGlassEnabled) firstDraws.getOrPut(root) {
+                    if (!config.settings().phoneLiquidGlassEnabled) return
+                    AppleMusicTopBarFactory.prepare(root, build)
+                    if (submittedHomeFrame) firstDraws.getOrPut(root) {
                         FragmentGlassFirstDraw(root) { config.settings().phoneLiquidGlassEnabled }
                     }
                 }
@@ -75,6 +77,7 @@ internal object FragmentGlassRuntime {
                     (identity as? ViewGroup)?.let { startupFrames.remove(it)?.close() }
                     firstDraws.remove(identity)?.close()
                     sessions.remove(identity)?.close()
+                    (identity as? ViewGroup)?.let(AppleMusicTopBarFactory::release)
                 }
                 override fun onMiniTouch(identity: Any, event: MotionEvent): Boolean? =
                     sessions[identity]?.observeMiniTouch(event)

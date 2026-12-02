@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -40,6 +41,7 @@ class ViewBackdrop(
     private val previousMatrix = FloatArray(9)
     private val matrixValues = FloatArray(9)
     private val location = IntArray(2)
+    private val screenLocation = IntArray(2)
     private val rootOrigin = FloatArray(2)
     private val targetMatrixValues = FloatArray(9).apply { this[8] = 1f }
     private val sourceObservers = LinkedHashSet<() -> Unit>()
@@ -72,6 +74,15 @@ class ViewBackdrop(
             coordinates: LayoutCoordinates?,
             layerBlock: (GraphicsLayerScope.() -> Unit)?,
         ) = drawHostBackdrop(density, coordinates, owner, isSliding())
+    }
+
+    /** Compose Popup has its own window, so bridge it to the page through screen coordinates. */
+    fun forPopup(): Backdrop = object : Backdrop by this {
+        override fun DrawScope.drawBackdrop(
+            density: Density,
+            coordinates: LayoutCoordinates?,
+            layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        ) = drawHostBackdrop(density, coordinates, popup = true)
     }
 
     fun start() {
@@ -200,6 +211,7 @@ class ViewBackdrop(
         coordinates: LayoutCoordinates?,
         owner: View? = null,
         sliding: Boolean = false,
+        popup: Boolean = false,
     ) {
         if (!ready || closed || coordinates == null || !coordinates.isAttached) return
         val origin: Offset
@@ -210,6 +222,18 @@ class ViewBackdrop(
             origin = coordinates.localToRoot(Offset.Zero)
             x = coordinates.localToRoot(Offset(1f, 0f)) - origin
             y = coordinates.localToRoot(Offset(0f, 1f)) - origin
+        } else if (popup) {
+            source.getLocationOnScreen(screenLocation)
+            source.getLocationInWindow(location)
+            val screenOffset = Offset(
+                (screenLocation[0] - location[0]).toFloat(),
+                (screenLocation[1] - location[1]).toFloat(),
+            )
+            val screenOrigin = coordinates.localToScreen(Offset.Zero)
+            if (!screenOrigin.isFinite) return
+            origin = screenOrigin - screenOffset
+            x = coordinates.localToScreen(Offset(1f, 0f)) - screenOrigin
+            y = coordinates.localToScreen(Offset(0f, 1f)) - screenOrigin
         } else {
             origin = coordinates.localToWindow(Offset.Zero)
             x = coordinates.localToWindow(Offset(1f, 0f)) - origin

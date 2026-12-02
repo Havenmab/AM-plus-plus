@@ -25,6 +25,10 @@ internal class FragmentPhoneGlassSession(
     private var progress = 0f
     private var visibleMini = false
     private var reported = false
+    private var pageToolbar: FragmentTopBarGlass? = null
+    private var toolbarAttempted = false
+    private var toolbarAccent = surface.snapshot().accentColor
+    override val pageToolbarNeedsBackdrop: Boolean get() = pageToolbar?.needsBackdrop == true
     private val hooks = native.observeGlass(object : FragmentPhoneGlassCallbacks {
         override val replacing get() = activated && !closed
         override fun alpha(view: View, value: Float) = redirectedLayerAlpha(view, value)
@@ -38,6 +42,7 @@ internal class FragmentPhoneGlassSession(
         }
     })
     private val subscription = surface.observe { snapshot ->
+        toolbarAccent = snapshot.accentColor
         if (!closed && snapshot.expansion != progress) onSlide(snapshot.expansion)
     }
 
@@ -94,6 +99,7 @@ internal class FragmentPhoneGlassSession(
     override fun onSlide(progress: Float) {
         if (!progress.isFinite()) return
         this.progress = progress.coerceIn(0f, 1f)
+        refreshToolbar()
         super.onSlide(progress)
         root.invalidate()
     }
@@ -112,7 +118,12 @@ internal class FragmentPhoneGlassSession(
             catch (error: Throwable) { close(); failure(error); return true }
         }
         reconcileNativeMaterials()
-        if (activated && !reported) { reported = true; ready() }
+        if (activated && !reported) {
+            reported = true
+            ready()
+            startToolbar()
+        }
+        refreshToolbar()
         return draw
     }
     override fun observeMiniTouch(event: MotionEvent): Boolean? {
@@ -131,6 +142,7 @@ internal class FragmentPhoneGlassSession(
     }
     override fun foreground(active: Boolean) {
         super.foreground(active)
+        pageToolbar?.foreground(active)
         if (closed || !active) return
         try {
             native.invalidateViews()
@@ -142,11 +154,26 @@ internal class FragmentPhoneGlassSession(
     override fun close() {
         if (closed) return
         closed = true
+        pageToolbar?.close()
+        pageToolbar = null
         surface.setNavigationGlassReady(false); surface.setMiniGlassReady(false)
         subscription.close(); hooks.close()
         super.close()
         frame?.close(); frame?.let { (it.parent as? ViewGroup)?.removeView(it) }; frame = null
         material?.close(); material?.let { (it.parent as? ViewGroup)?.removeView(it) }; material = null
+    }
+
+    private fun startToolbar() {
+        if (toolbarAttempted) return
+        toolbarAttempted = true
+        root.post {
+            val source = backdrop ?: return@post
+            if (!closed) pageToolbar = FragmentTopBarGlass.attach(root, source, ::moduleContext)
+        }
+    }
+
+    private fun refreshToolbar() {
+        pageToolbar?.updateEnvironment(progress <= .001f, toolbarAccent, adaptiveForeground)
     }
 }
 

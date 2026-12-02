@@ -60,6 +60,7 @@ internal class FragmentTabletGlassSession(
     private var navigation: Surface? = null
     private var mini: Surface? = null
     private var miniFrame: FragmentTabletGlassLayer? = null
+    private var pageToolbar: FragmentTopBarGlass? = null
     private var playerRoot: ViewGroup? = null
     private var collapsedMini: FragmentTabletGlassPolicy.Bounds? = null
     private var miniWasVisible = false
@@ -200,7 +201,8 @@ internal class FragmentTabletGlassSession(
             // on readiness after those writes, including frames that only move the anchor.
             val navigationStable = navigationReady() && navigationLaidOut()
             val navOpacity = if (navigationStable) native.navigationOpacity() * transition.alpha else 0f
-            val visible = active && (navOpacity > 0.001f || miniOpacity > 0.001f)
+            pageToolbar?.updateEnvironment(slide <= .001f, surfaceState.accentColor, adaptiveForeground)
+            val visible = active && (navOpacity > 0.001f || miniOpacity > 0.001f || pageToolbar?.needsBackdrop == true)
             val captureChanged = backdrop?.setCaptureEnabled(visible) == true
             if (!replacing && navigationStable && backdrop?.ready == true && !layoutChanged) {
                 if (!activationPending) {
@@ -344,6 +346,9 @@ internal class FragmentTabletGlassSession(
         replacing = true
         syncNativeNavigation()
         native.allowOverflow()
+        if (pageToolbar == null) {
+            pageToolbar = backdrop?.let { FragmentTopBarGlass.attach(root, it, ::moduleContext) }
+        }
         ready()
         root.invalidate()
         ModernXposedRuntime.log("7.0 tablet glass: navigation attached; tabs=${tabs.size}, selected=$selectedId, content=${navContentWidth}x$navContentHeight")
@@ -453,6 +458,7 @@ internal class FragmentTabletGlassSession(
 
     fun onSlide(progress: Float) {
         slide = progress.coerceIn(0f, 1f)
+        pageToolbar?.updateEnvironment(slide <= .001f, surfaceState.accentColor, adaptiveForeground)
         if (slide > 0.001f) mini?.let(::release)
         root.invalidate()
     }
@@ -502,6 +508,7 @@ internal class FragmentTabletGlassSession(
 
     override fun foreground(value: Boolean) {
         active = value
+        pageToolbar?.foreground(value)
         navigation?.glass?.foreground(value)
         mini?.glass?.foreground(value)
         if (!value) {
@@ -549,6 +556,7 @@ internal class FragmentTabletGlassSession(
         miniReplacing = false
         replacing = false; navGesture = null; navContentWidth = 0; navContentHeight = 0
         navigationSubscription?.close(); navigationSubscription = null
+        pageToolbar?.close(); pageToolbar = null
         navSnapshot = null; navRenderable = false
         listOfNotNull(navigation, mini).forEach(::release)
         native.restore()

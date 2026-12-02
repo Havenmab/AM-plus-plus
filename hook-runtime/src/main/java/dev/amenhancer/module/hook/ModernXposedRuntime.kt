@@ -51,7 +51,9 @@ object ModernXposedRuntime {
 
     fun activeModule(): XposedModule? = module
 
-    fun hookMethod(executable: Executable, callback: ModernMethodHook, scope: HookRegistrationScope? = null, recordBuiltin: Boolean = true): Boolean {
+    fun hookMethod(executable: Executable, callback: ModernMethodHook, scope: HookRegistrationScope? = null,
+        recordBuiltin: Boolean = true, shouldDispatch: (() -> Boolean)? = null,
+    ): Boolean {
         val activeModule = module ?: error("Modern Xposed runtime is not attached")
         // ART may already have compiled the lyrics word getter/render adapter by
         // the time the feature session is installed. HLE deoptimizes every
@@ -59,6 +61,7 @@ object ModernXposedRuntime {
         // report as installed while optimized calls bypass its callback.
         runCatching { activeModule.deoptimize(executable) }
         activeModule.hook(executable).intercept { chain ->
+            if (shouldDispatch?.invoke() == false) return@intercept chain.proceed()
             if (scope != null && !scope.isActive) return@intercept chain.proceed()
             val param = ModernMethodHook.MethodHookParam(
                 method = executable,

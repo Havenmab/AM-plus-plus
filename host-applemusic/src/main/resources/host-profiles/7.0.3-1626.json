@@ -6787,5 +6787,673 @@
       "search": "1626 Fa.f.x and Fa.m.x retain the MediaEntity fields for song and grid result rows.",
       "runtimeVerified": false
     }
+  },
+  "topBarActions": {
+    "labels": {
+      "Back": [
+        "navigate_up"
+      ],
+      "More": [
+        "more_options",
+        "more_button"
+      ],
+      "Share": [
+        "share"
+      ],
+      "Filter": [
+        "library_filter_actionsheet_title"
+      ],
+      "Sort": [
+        "sort_options",
+        "sort_options_tablet"
+      ],
+      "Add": [
+        "new_playlist_button",
+        "new_playlist_options_tablet"
+      ]
+    },
+    "sortLabel": "sort_options",
+    "sortCallbackVariant": 2,
+    "members": {
+      "methods": {
+        "button": {
+          "owner": "Ba.C",
+          "name": "e",
+          "parameters": [
+            "O0.i",
+            "S.R0",
+            "oi.a",
+            "V0.y",
+            "H0.h",
+            "z0.n",
+            "int",
+            "int"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "materialize": {
+          "owner": "O0.h",
+          "name": "c",
+          "parameters": [
+            "O0.i",
+            "z0.n"
+          ],
+          "returns": "O0.i",
+          "static": true
+        },
+        "local": {
+          "owner": "z0.n",
+          "name": "y",
+          "parameters": [
+            "z0.C"
+          ],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "slotKey": {
+          "owner": "z0.q",
+          "name": "m",
+          "parameters": [],
+          "returns": "long",
+          "static": false
+        },
+        "positioned": {
+          "owner": "m1.n0",
+          "name": "a",
+          "parameters": [
+            "O0.i",
+            "oi.l"
+          ],
+          "returns": "O0.i",
+          "static": true
+        },
+        "graphicsLayer": {
+          "owner": "V0.L",
+          "name": "a",
+          "parameters": [
+            "O0.i",
+            "oi.l"
+          ],
+          "returns": "O0.i",
+          "static": true
+        },
+        "setAlpha": {
+          "owner": "V0.M",
+          "name": "r",
+          "parameters": [
+            "float"
+          ],
+          "returns": "void",
+          "static": false,
+          "invocationOnly": true
+        },
+        "mutableState": {
+          "owner": "C4.f",
+          "name": "h",
+          "parameters": [
+            "java.lang.Object"
+          ],
+          "returns": "z0.C0",
+          "static": true
+        },
+        "getState": {
+          "owner": "z0.D1",
+          "name": "getValue",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "setState": {
+          "owner": "z0.t0",
+          "name": "setValue",
+          "parameters": [
+            "java.lang.Object"
+          ],
+          "returns": "void",
+          "static": false,
+          "invocationOnly": true
+        },
+        "invokeClick": {
+          "owner": "oi.a",
+          "name": "invoke",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "isAttached": {
+          "owner": "m1.A",
+          "name": "b",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false,
+          "invocationOnly": true
+        },
+        "size": {
+          "owner": "m1.A",
+          "name": "a",
+          "parameters": [],
+          "returns": "long",
+          "static": false,
+          "invocationOnly": true
+        },
+        "localToWindow": {
+          "owner": "m1.A",
+          "name": "p",
+          "parameters": [
+            "long"
+          ],
+          "returns": "long",
+          "static": false,
+          "invocationOnly": true
+        }
+      },
+      "fields": {
+        "buttonContent": {
+          "owner": "H0.h",
+          "name": "c",
+          "type": "java.lang.Object"
+        },
+        "buttonLabel": {
+          "owner": "Ba.C$c",
+          "name": "b",
+          "type": "java.lang.String"
+        },
+        "localView": {
+          "owner": "androidx.compose.ui.platform.AndroidCompositionLocals_androidKt",
+          "name": "f",
+          "type": "z0.E1",
+          "static": true
+        },
+        "unit": {
+          "owner": "kotlin.Unit",
+          "name": "a",
+          "type": "kotlin.Unit",
+          "static": true
+        },
+        "sortCallbackVariant": {
+          "owner": "Sa.n",
+          "name": "a",
+          "type": "int"
+        }
+      }
+    }
+  },
+  "topBarMenus": {
+    "composeContentArgument": 10,
+    "actionSort": 2131361921,
+    "actionFilter": 2131361899,
+    "allItems": 100,
+    "favorites": 101,
+    "favoritesLabel": 2132018674,
+    "settingsLabel": 2132019512,
+    "settingsAction": 2131361932,
+    "accountSettingsLabel": 2132017461,
+    "accountSettingsAction": 2131361878,
+    "debugSettingsLabel": 2132019617,
+    "debugSettingsAction": 2131361903,
+    "debugSettingsEnabled": 2131034118,
+    "members": {
+      "methods": {
+        "presentComposeSheet": {
+          "owner": "com.apple.android.music.ui.modal.x0",
+          "name": "a",
+          "parameters": [
+            "O0.i",
+            "S.T0",
+            "float",
+            "long",
+            "long",
+            "float",
+            "w0.n4",
+            "oi.a",
+            "oi.l",
+            "oi.l",
+            "H0.h",
+            "z0.n",
+            "int",
+            "int"
+          ],
+          "returns": "void",
+          "static": true
+        },
+        "getMenuState": {
+          "owner": "z0.s1",
+          "name": "getValue",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false
+        },
+        "setMenuState": {
+          "owner": "z0.s1",
+          "name": "setValue",
+          "parameters": [
+            "java.lang.Object"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "getSortOptions": {
+          "owner": "com.apple.android.music.library.LibrarySortOptionsViewModel",
+          "name": "getAvailableSortOptions",
+          "parameters": [],
+          "returns": "java.util.List",
+          "static": false
+        },
+        "getSelectedSort": {
+          "owner": "com.apple.android.music.library.LibrarySortOptionsViewModel",
+          "name": "getSortOrderPosition",
+          "parameters": [],
+          "returns": "int",
+          "static": false
+        },
+        "getSortLabel": {
+          "owner": "Oa.d",
+          "name": "a",
+          "parameters": [],
+          "returns": "int",
+          "static": false
+        },
+        "getSortPosition": {
+          "owner": "Oa.d",
+          "name": "getPosition",
+          "parameters": [],
+          "returns": "int",
+          "static": false
+        },
+        "getAllItemsLabel": {
+          "owner": "com.apple.android.music.library.LibrarySortOptionsViewModel",
+          "name": "getAllItemsMenuItemTitle",
+          "parameters": [],
+          "returns": "java.lang.Integer",
+          "static": false
+        },
+        "isFavoritesSelected": {
+          "owner": "com.apple.android.music.library.LibrarySortOptionsViewModel",
+          "name": "isOnlyFavoriteFilterActive",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false
+        },
+        "invokeSelection": {
+          "owner": "oi.l",
+          "name": "invoke",
+          "parameters": [
+            "java.lang.Object"
+          ],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "presentLibraryPopup": {
+          "owner": "a8.b",
+          "name": "a",
+          "parameters": [
+            "android.content.Context",
+            "android.view.View",
+            "java.util.ArrayList",
+            "a8.d$a"
+          ],
+          "returns": "void",
+          "static": true
+        },
+        "clickLibraryRow": {
+          "owner": "com.apple.android.music.library.fragments.f0",
+          "name": "a",
+          "parameters": [
+            "a8.a",
+            "android.widget.PopupWindow"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "createShareView": {
+          "owner": "com.apple.android.music.common.actionsheet.U",
+          "name": "onCreateView",
+          "parameters": [
+            "android.view.LayoutInflater",
+            "android.view.ViewGroup",
+            "android.os.Bundle"
+          ],
+          "returns": "android.view.View",
+          "static": false
+        },
+        "createMoreView": {
+          "owner": "com.apple.android.music.common.actionsheet.ActionSheetDialogFragment",
+          "name": "onCreateView",
+          "parameters": [
+            "android.view.LayoutInflater",
+            "android.view.ViewGroup",
+            "android.os.Bundle"
+          ],
+          "returns": "android.view.View",
+          "static": false
+        },
+        "startDialog": {
+          "owner": "androidx.fragment.app.DialogFragment",
+          "name": "onStart",
+          "parameters": [],
+          "returns": "void",
+          "static": false
+        },
+        "dismissDialog": {
+          "owner": "androidx.fragment.app.DialogFragment",
+          "name": "dismiss",
+          "parameters": [],
+          "returns": "void",
+          "static": false
+        },
+        "dismissDialogAllowingStateLoss": {
+          "owner": "androidx.fragment.app.DialogFragment",
+          "name": "dismissAllowingStateLoss",
+          "parameters": [],
+          "returns": "void",
+          "static": false
+        },
+        "isFragmentAdded": {
+          "owner": "androidx.fragment.app.o",
+          "name": "isAdded",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false
+        },
+        "isFragmentStateSaved": {
+          "owner": "androidx.fragment.app.o",
+          "name": "isStateSaved",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false
+        },
+        "getShareRowCount": {
+          "owner": "com.apple.android.music.common.actionsheet.V",
+          "name": "getItemCount",
+          "parameters": [],
+          "returns": "int",
+          "static": false
+        },
+        "getShareRow": {
+          "owner": "com.apple.android.music.common.actionsheet.V",
+          "name": "getItemAtIndex",
+          "parameters": [
+            "int"
+          ],
+          "returns": "com.apple.android.music.model.CollectionItemView",
+          "static": false
+        },
+        "clickShareRow": {
+          "owner": "com.apple.android.music.common.actionsheet.U$b",
+          "name": "z",
+          "parameters": [
+            "int",
+            "android.view.View",
+            "com.apple.android.music.model.CollectionItemView"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "getActionData": {
+          "owner": "com.apple.android.music.common.actionsheet.ActionSheetDialogViewModel",
+          "name": "getDataSource",
+          "parameters": [],
+          "returns": "com.apple.android.music.common.actionsheet.t",
+          "static": false
+        },
+        "buildActionRow": {
+          "owner": "com.apple.android.music.common.actionsheet.t",
+          "name": "a",
+          "parameters": [
+            "android.content.Context",
+            "com.apple.android.music.common.actionsheet.C",
+            "com.apple.android.music.model.CollectionItemView"
+          ],
+          "returns": "com.apple.android.music.model.CommonHeaderCollectionItem",
+          "static": false
+        },
+        "clickActionRow": {
+          "owner": "com.apple.android.music.common.actionsheet.e",
+          "name": "z",
+          "parameters": [
+            "int",
+            "android.view.View",
+            "com.apple.android.music.model.CollectionItemView"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "getCollectionId": {
+          "owner": "com.apple.android.music.model.CollectionItemView",
+          "name": "getId",
+          "parameters": [],
+          "returns": "java.lang.String",
+          "static": false,
+          "invocationOnly": true
+        },
+        "getCollectionTitle": {
+          "owner": "com.apple.android.music.model.CollectionItemView",
+          "name": "getTitle",
+          "parameters": [],
+          "returns": "java.lang.String",
+          "static": false,
+          "invocationOnly": true
+        },
+        "getCollectionType": {
+          "owner": "com.apple.android.music.model.CollectionItemView",
+          "name": "getContentType",
+          "parameters": [],
+          "returns": "int",
+          "static": false,
+          "invocationOnly": true
+        },
+        "isActionEnabled": {
+          "owner": "com.apple.android.music.model.CommonHeaderCollectionItem",
+          "name": "isEnabled",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false
+        },
+        "isActionSelected": {
+          "owner": "com.apple.android.music.model.CommonHeaderCollectionItem",
+          "name": "isShowCheckMark",
+          "parameters": [],
+          "returns": "boolean",
+          "static": false
+        },
+        "getCurrentData": {
+          "owner": "com.airbnb.epoxy.TypedEpoxyController",
+          "name": "getCurrentData",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false
+        },
+        "presentComposeDropdown": {
+          "owner": "Ba.C",
+          "name": "b",
+          "parameters": [
+            "z0.t0",
+            "Ba.l0",
+            "H0.h",
+            "z0.n",
+            "int"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "isDropdownExpanded": {
+          "owner": "z0.D1",
+          "name": "getValue",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "setDropdownExpanded": {
+          "owner": "z0.t0",
+          "name": "setValue",
+          "parameters": [
+            "java.lang.Object"
+          ],
+          "returns": "void",
+          "static": false,
+          "invocationOnly": true
+        },
+        "invokeDropdownAction": {
+          "owner": "oi.a",
+          "name": "invoke",
+          "parameters": [],
+          "returns": "java.lang.Object",
+          "static": false,
+          "invocationOnly": true
+        },
+        "navigateLibraryDropdown": {
+          "owner": "M9.p",
+          "name": "c",
+          "parameters": [
+            "android.content.Context",
+            "int",
+            "android.os.Bundle",
+            "boolean"
+          ],
+          "returns": "void",
+          "static": true
+        }
+      },
+      "fields": {
+        "composeMenuState": {
+          "owner": "com.apple.android.music.library.fragments.h",
+          "name": "b",
+          "type": "z0.C0",
+          "static": true
+        },
+        "composeMenuContent": {
+          "owner": "H0.h",
+          "name": "c",
+          "type": "java.lang.Object"
+        },
+        "composeViewModel": {
+          "owner": "com.apple.android.music.library.fragments.e",
+          "name": "c",
+          "type": "java.lang.Object"
+        },
+        "composeSortAction": {
+          "owner": "com.apple.android.music.library.fragments.e",
+          "name": "e",
+          "type": "java.lang.Object"
+        },
+        "composeFilterAction": {
+          "owner": "com.apple.android.music.library.fragments.e",
+          "name": "d",
+          "type": "java.lang.Object"
+        },
+        "libraryRowLabel": {
+          "owner": "a8.a",
+          "name": "b",
+          "type": "java.lang.String"
+        },
+        "libraryRowId": {
+          "owner": "a8.a",
+          "name": "e",
+          "type": "int"
+        },
+        "libraryRowSelected": {
+          "owner": "a8.a",
+          "name": "a",
+          "type": "boolean"
+        },
+        "fragmentDialog": {
+          "owner": "androidx.fragment.app.DialogFragment",
+          "name": "mDialog",
+          "type": "android.app.Dialog"
+        },
+        "shareBinding": {
+          "owner": "com.apple.android.music.common.actionsheet.U",
+          "name": "Q",
+          "type": "q8.u5"
+        },
+        "shareRecycler": {
+          "owner": "q8.u5",
+          "name": "Y",
+          "type": "com.apple.android.music.common.recyclerview.ScrollInterceptingEpoxyRecyclerView"
+        },
+        "epoxyController": {
+          "owner": "com.airbnb.epoxy.EpoxyRecyclerView",
+          "name": "m1",
+          "type": "com.airbnb.epoxy.r"
+        },
+        "shareCallback": {
+          "owner": "com.apple.android.music.common.actionsheet.SharePlatformEpoxyController",
+          "name": "mViewCtrl",
+          "type": "com.apple.android.music.common.R0"
+        },
+        "shareHeaderId": {
+          "owner": "com.apple.android.music.utils.G",
+          "name": "b",
+          "type": "java.lang.String",
+          "static": true
+        },
+        "moreViewModel": {
+          "owner": "com.apple.android.music.common.actionsheet.ActionSheetDialogFragment",
+          "name": "f",
+          "type": "com.apple.android.music.common.actionsheet.ActionSheetDialogViewModel"
+        },
+        "moreCallback": {
+          "owner": "com.apple.android.music.common.actionsheet.ActionSheetDialogFragment",
+          "name": "a",
+          "type": "com.apple.android.music.common.actionsheet.e"
+        },
+        "moreSubject": {
+          "owner": "com.apple.android.music.common.actionsheet.t",
+          "name": "b",
+          "type": "com.apple.android.music.model.CollectionItemView"
+        },
+        "moreActions": {
+          "owner": "com.apple.android.music.common.actionsheet.t",
+          "name": "c",
+          "type": "java.util.List"
+        },
+        "moreShortcuts": {
+          "owner": "com.apple.android.music.common.actionsheet.t",
+          "name": "d",
+          "type": "java.util.List"
+        },
+        "dropdownRows": {
+          "owner": "Ba.I",
+          "name": "a",
+          "type": "java.util.ArrayList"
+        },
+        "dropdownRowLabel": {
+          "owner": "Ba.C$d",
+          "name": "a",
+          "type": "java.lang.String"
+        },
+        "dropdownRowAction": {
+          "owner": "Ba.C$d",
+          "name": "e",
+          "type": "oi.a"
+        },
+        "libraryDropdownRows": {
+          "owner": "Ba.T",
+          "name": "a",
+          "type": "java.util.List"
+        },
+        "libraryDropdownContext": {
+          "owner": "Ba.T",
+          "name": "b",
+          "type": "android.content.Context"
+        },
+        "libraryDropdownAccount": {
+          "owner": "Ba.T",
+          "name": "c",
+          "type": "boolean"
+        }
+      }
+    },
+    "evidence": {
+      "sourceIdentity": "com.apple.android.music / 7.0.3 / 1626",
+      "snapshot": "Library details compose sheet x0.a receives H0.h containing library.fragments.e and the live LibraryDetailsViewModel with both selection callbacks. Native library.fragments.g0 assembles a8.a rows for a8.b.a. Its f0 callback dispatches the original row and dismisses the popup. ActionSheetDialogFragment and its U subclass expose the native More and Share models after onCreateView and keep their row callbacks available until dismissal. Ba.C.b receives H0.h containing Ba.I for compact layouts and Ba.T for the library root. Both dispatch Ba.C$d callbacks; Ba.T adds settings routes through M9.p.c.",
+      "runtimeVerified": false
+    }
   }
 }

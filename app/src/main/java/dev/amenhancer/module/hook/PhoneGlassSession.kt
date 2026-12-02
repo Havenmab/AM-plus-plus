@@ -69,7 +69,8 @@ internal open class PhoneGlassSession(
     protected var navFrame: FrameLayout? = null
     private var navigation: View? = null
     private var source: ViewGroup? = null
-    private var backdrop: ViewBackdrop? = null
+    protected var backdrop: ViewBackdrop? = null
+        private set
     protected var navGlass: GlassHostView? = null
     protected var navScrim: GlassHostView? = null
     protected var miniGlass: GlassHostView? = null
@@ -135,7 +136,9 @@ internal open class PhoneGlassSession(
     private var hierarchyDirty = false
     protected var glassSettings = config.settings()
         private set
-    private var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
+    protected var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
+        private set
+    protected open val pageToolbarNeedsBackdrop: Boolean get() = false
     private val barCollapse = GlassBarCollapseController(activity, hostBinding,
         inputActive = { activated && !closed && isCollapsed }, failure = ::scheduleFailure)
     private val collapseSupported: Boolean get() = !geometry.sideBySide && hostBinding.supportsScrollCollapse
@@ -405,7 +408,7 @@ internal open class PhoneGlassSession(
         )
     }
 
-    private fun moduleContext(): Context {
+    protected fun moduleContext(): Context {
         // Package-name lookup is filtered inside the host process. The framework supplies
         // the installed module's ApplicationInfo, including its readable APK paths.
         val info = checkNotNull(ModernXposedRuntime.activeModule()).moduleApplicationInfo
@@ -546,7 +549,7 @@ internal open class PhoneGlassSession(
                 // Keep the initial capture for activation, but stop recording while
                 // the menu has not produced a visible glass surface yet.
                 backdrop?.setCaptureEnabled(
-                    backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
+                    pageToolbarNeedsBackdrop || backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
                         backdropConsumerVisible(miniGlass),
                 )
             }
@@ -877,7 +880,7 @@ internal open class PhoneGlassSession(
         // On the way back, capture the source while native player content still
         // covers the screen. The mini glass stays GONE until the original 60% boundary.
         val prewarmCapture = !consumerVisible && returningToMini && progress in 0.6f..0.85f
-        val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture) == true
+        val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture || pageToolbarNeedsBackdrop) == true
         val positionsChanged = lastBackdropSlide != progress || sheetMoved ||
             navFrame?.translationY != previousNavOffset
         lastBackdropSlide = progress

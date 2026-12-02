@@ -13,6 +13,7 @@ data class TopBarAction(
     val icon: TopBarActionIcon,
     val label: CharSequence?,
     val enabled: Boolean = true,
+    val setNativeHidden: (Boolean) -> Unit = {},
     val setReplaced: (Boolean) -> Unit = {},
     val onClick: () -> Unit,
 )
@@ -29,6 +30,7 @@ data class TopBarMenuItem(
     val icon: TopBarActionIcon? = null,
     val selected: Boolean = false,
     val enabled: Boolean = true,
+    val children: List<TopBarMenuItem> = emptyList(),
     val onClick: () -> Unit,
 )
 

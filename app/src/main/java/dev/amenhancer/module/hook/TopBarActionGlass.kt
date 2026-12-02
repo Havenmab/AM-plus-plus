@@ -8,6 +8,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,13 +25,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.amenhancer.glass.ViewBackdrop
+import dev.amenhancer.module.R
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -46,63 +45,88 @@ import io.github.neoruaa.glasmio.core.LocalGlasmioDisplayCutoutFixEnabled
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
-import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionGroup
-import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionStyle
+import io.github.neoruaa.glasmio.glass.GlasmioMenuAnchorState
+import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
+import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.icons.GlasmioIconProvider
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
+import java.util.IdentityHashMap
 
 private val ToolbarAccent = Color(0xFFFF2D55)
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
 internal fun TopBarActionCluster(
     actions: List<TopBarAction>,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
+    menu: TopBarMenuPresenter,
+    menuBackdrop: ViewBackdrop,
     buttonSize: Dp = 44.dp,
     accent: Color = ToolbarAccent,
     foreground: Color? = null,
     adaptiveForeground: Boolean = false,
     symbolTypeface: Typeface? = null,
-    onSlotPositioned: ((TopBarAction, Rect) -> Unit)? = null,
+    alignEnd: Boolean = false,
+    onEmpty: () -> Unit = {},
     onAction: (TopBarAction) -> Unit = { it.onClick() },
 ) {
-    if (actions.isEmpty()) return
     TopBarGlassTheme(backdrop, accent, foreground, adaptiveForeground, symbolTypeface) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            GlasmioToolbarActionGroup(style = GlasmioToolbarActionStyle.Merged) {
-                for (action in actions) key(action.anchor) {
-                    GlasmioIconButton(
-                        onClick = { onAction(action) },
-                        modifier = if (onSlotPositioned == null) Modifier
-                            else Modifier.onGloballyPositioned { onSlotPositioned(action, it.boundsInRoot()) },
-                        style = GlassSurfaceStyle.Navigation,
-                        size = buttonSize,
-                        enabled = action.enabled,
-                    ) {
-                        SfIcon(
-                            systemName = action.icon.systemName,
-                            contentDescription = action.label?.toString(),
-                            mirrored = action.icon == TopBarActionIcon.Back,
-                            size = minOf(buttonSize * .5f, 22.dp),
-                        )
-                    }
+        Box(modifier.fillMaxSize()) {
+            TopBarActionLayout(actions, buttonSize, alignEnd, onEmpty) { action ->
+                GlasmioIconButton(
+                    onClick = { onAction(action) },
+                    modifier = TopBarMenuAnchor(action, menu, onAction),
+                    style = GlassSurfaceStyle.Navigation,
+                    size = buttonSize,
+                    enabled = action.enabled,
+                ) {
+                    SfIcon(
+                        systemName = action.icon.systemName,
+                        contentDescription = action.label?.toString(),
+                        mirrored = action.icon == TopBarActionIcon.Back,
+                        size = minOf(buttonSize * .5f, 22.dp),
+                    )
                 }
             }
+            TopBarActionMenus(menu, menuBackdrop, accent, foreground, symbolTypeface)
         }
     }
 }
 
+@Composable
+private fun TopBarMenuAnchor(
+    action: TopBarAction,
+    menu: TopBarMenuPresenter,
+    onAction: (TopBarAction) -> Unit,
+): Modifier {
+    if (!action.enabled) return Modifier
+    when (action.icon) {
+        TopBarActionIcon.Filter, TopBarActionIcon.Sort,
+        TopBarActionIcon.Share, TopBarActionIcon.More -> Unit
+        else -> return Modifier
+    }
+    val source = rememberGlasmioMenuAnchorState()
+    DisposableEffect(menu, action.anchor, source) {
+        menu.bind(action.anchor, source)
+        onDispose { menu.unbind(action.anchor, source) }
+    }
+    return Modifier.glasmioMenuAnchor(source, onOpenMenu = { onAction(action) })
+}
+
 internal class TopBarMenuPresenter {
-    internal class Request(val anchor: View, val bounds: Rect, val menu: TopBarMenu) {
+    internal class Request(val source: GlasmioMenuAnchorState, val menu: TopBarMenu) {
         var expanded by mutableStateOf(true)
         private var selecting = false
         private var dismissed = false
 
-        fun select(item: TopBarMenuItem, close: () -> Unit) {
+        fun select(item: TopBarMenuItem, close: () -> Unit = {}) {
             if (!expanded || dismissed) return
             selecting = true
             try {
@@ -126,6 +150,7 @@ internal class TopBarMenuPresenter {
         }
     }
 
+    private val sources = IdentityHashMap<View, GlasmioMenuAnchorState>()
     private var host: View? = null
     var request by mutableStateOf<Request?>(null)
         private set
@@ -139,23 +164,25 @@ internal class TopBarMenuPresenter {
         }
     }
 
-    fun show(anchor: View, menu: TopBarMenu, slot: Rect? = null): Boolean {
-        val view = host ?: return false
-        if (!view.isAttachedToWindow || !anchor.isShown || anchor.windowToken != view.windowToken ||
-            anchor.width == 0 || anchor.height == 0 || menu.items.isEmpty()) return false
+    fun bind(anchor: View, source: GlasmioMenuAnchorState) {
+        sources[anchor] = source
+    }
 
-        val position = IntArray(2)
-        val bounds = if (slot != null && !slot.isEmpty) {
-            view.getLocationInWindow(position)
-            slot.translate(Offset(position[0].toFloat(), position[1].toFloat()))
-        } else {
-            anchor.getLocationInWindow(position)
-            val left = position[0].toFloat()
-            val top = position[1].toFloat()
-            Rect(left, top, left + anchor.width, top + anchor.height)
-        }
+    fun unbind(anchor: View, source: GlasmioMenuAnchorState) {
+        if (sources[anchor] !== source) return
+        sources.remove(anchor)
+        if (request?.source === source) dismiss()
+    }
+
+    fun show(anchor: View, menu: TopBarMenu): Boolean {
+        val view = host ?: return false
+        val source = sources[anchor] ?: return false
+        if (!view.isAttachedToWindow || !anchor.isShown || anchor.windowToken != view.windowToken ||
+            source.bounds?.isEmpty != false || menu.items.isEmpty()) return false
+
         val previous = request
-        request = Request(anchor, bounds, menu)
+        request = Request(source, menu)
+        previous?.source?.release()
         previous?.release()
         return true
     }
@@ -163,7 +190,13 @@ internal class TopBarMenuPresenter {
     fun dismiss() {
         val current = request
         request = null
+        current?.source?.release()
         current?.release()
+    }
+
+    fun dismissUnless(owns: (View) -> Boolean) {
+        val current = request ?: return
+        if (!owns(current.menu.anchor)) dismiss()
     }
 
     fun dismiss(request: Request) {
@@ -174,9 +207,9 @@ internal class TopBarMenuPresenter {
 /** Mounted once in an attached glass island so the popup belongs to the host window. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-internal fun TopBarActionMenus(
+private fun TopBarActionMenus(
     presenter: TopBarMenuPresenter,
-    backdrop: Backdrop,
+    backdrop: ViewBackdrop,
     accent: Color = ToolbarAccent,
     foreground: Color? = null,
     symbolTypeface: Typeface? = null,
@@ -189,63 +222,96 @@ internal fun TopBarActionMenus(
     val request = presenter.request ?: return
     key(request) {
         DisposableEffect(request) {
+            val anchor = request.menu.anchor
             val listener = object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) = Unit
                 override fun onViewDetachedFromWindow(view: View) { presenter.dismiss(request) }
             }
-            request.anchor.addOnAttachStateChangeListener(listener)
-            if (!request.anchor.isAttachedToWindow) presenter.dismiss(request)
-            onDispose { request.anchor.removeOnAttachStateChangeListener(listener) }
+            anchor.addOnAttachStateChangeListener(listener)
+            if (!anchor.isAttachedToWindow) presenter.dismiss(request)
+            onDispose { anchor.removeOnAttachStateChangeListener(listener) }
         }
-        val popupBackdrop = remember(backdrop) { (backdrop as? ViewBackdrop)?.forPopup() ?: backdrop }
+        val popupBackdrop = remember(backdrop) { backdrop.forPopup() }
         TopBarGlassTheme(popupBackdrop, accent, foreground, false, symbolTypeface) {
             val title = request.menu.title?.toString()?.takeIf(String::isNotBlank)
             val items = request.menu.items
-            GlasmioMenu(
-                expanded = request.expanded,
-                onExpandedChange = { request.expanded = it },
-                itemCount = items.size + if (title == null) 0 else 1,
-                backdrop = popupBackdrop,
-                keepAnchorVisible = true,
-                externalAnchorBounds = request.bounds,
-                forceBelowAnchor = true,
-                exportChildBackdrop = false,
-                anchor = {},
-                morphFromAnchor = false,
-                anchorEnabled = false,
-                onClosed = { presenter.dismiss(request) },
-            ) { childBackdrop, close ->
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    if (title != null) {
-                        Box(
-                            Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                title, color = LocalGlassColors.current.secondaryContent,
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            if (items.any { it.children.isNotEmpty() }) {
+                val rows = remember(request, accent) { items.map { it.cascadingItem(request, accent) } }
+                GlasmioCascadingMenu(
+                    anchorBounds = request.source.bounds,
+                    items = rows,
+                    title = title ?: stringResource(R.string.top_bar_menu),
+                    expandedDescription = stringResource(R.string.top_bar_menu_expanded),
+                    collapsedDescription = stringResource(R.string.top_bar_menu_collapsed),
+                    // Glasmio invokes the selected row immediately after onDismiss at the end of collapse.
+                    onDismiss = { view.post { presenter.dismiss(request) } },
+                    backdrop = popupBackdrop,
+                    menuAnchorState = request.source,
+                    useAccentIcons = false,
+                    headerContentHeight = if (title == null) 0.dp else 44.dp,
+                    headerContent = if (title == null) null else { _ -> TopBarMenuTitle(title) },
+                )
+            } else {
+                GlasmioMenu(
+                    expanded = request.expanded,
+                    onExpandedChange = { request.expanded = it },
+                    itemCount = items.size + if (title == null) 0 else 1,
+                    backdrop = popupBackdrop,
+                    menuAnchorState = request.source,
+                    externalAnchorBounds = request.source.bounds,
+                    exportChildBackdrop = false,
+                    anchor = {},
+                    anchorEnabled = false,
+                    onClosed = { presenter.dismiss(request) },
+                ) { childBackdrop, close ->
+                    val scroll = rememberScrollState()
+                    Column(Modifier.fillMaxWidth().verticalScroll(scroll, enabled = scroll.maxValue > 0)) {
+                        if (title != null) TopBarMenuTitle(title)
+                        for (item in items) {
+                            val icon = item.icon?.systemName
+                            GlasmioMenuItem(
+                                title = item.label.toString(),
+                                onClick = { request.select(item, close) },
+                                modifier = if (item.selected) Modifier.semantics { selected = true } else Modifier,
+                                systemName = if (item.selected) "checkmark" else icon,
+                                iconTint = accent.takeIf { item.selected },
+                                backdrop = childBackdrop,
+                                enabled = item.enabled,
+                                trailing = if (item.selected && icon != null && icon != "checkmark") {
+                                    { SfIcon(systemName = icon, contentDescription = null, size = 20.dp) }
+                                } else null,
                             )
                         }
-                    }
-                    for (item in items) {
-                        val icon = item.icon?.systemName
-                        GlasmioMenuItem(
-                            title = item.label.toString(),
-                            onClick = { request.select(item, close) },
-                            modifier = if (item.selected) Modifier.semantics { selected = true } else Modifier,
-                            systemName = if (item.selected) "checkmark" else icon,
-                            iconTint = accent.takeIf { item.selected },
-                            backdrop = childBackdrop,
-                            enabled = item.enabled,
-                            trailing = if (item.selected && icon != null && icon != "checkmark") {
-                                { SfIcon(systemName = icon, contentDescription = null, size = 20.dp) }
-                            } else null,
-                        )
                     }
                 }
             }
         }
+    }
+}
+
+private fun TopBarMenuItem.cascadingItem(request: TopBarMenuPresenter.Request, accent: Color): GlasmioCascadingMenuItem =
+    GlasmioCascadingMenuItem(
+        title = label.toString(),
+        systemName = icon?.systemName,
+        icon = if (selected) {
+            { SfIcon("checkmark", contentDescription = null, size = 20.dp, tint = accent) }
+        } else null,
+        children = children.map { it.cascadingItem(request, accent) },
+        enabled = enabled,
+        onClick = { request.select(this) },
+    )
+
+@Composable
+private fun TopBarMenuTitle(title: String) {
+    Box(
+        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            title, color = LocalGlassColors.current.secondaryContent,
+            fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

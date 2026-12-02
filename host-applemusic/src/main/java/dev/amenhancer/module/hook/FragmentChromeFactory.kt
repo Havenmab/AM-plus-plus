@@ -73,12 +73,13 @@ object FragmentChromeFactory {
                 if (!wasBound) observer.onDestroyed(previous)
             }
             if (watched.containsKey(root)) return
-            observer.onPreparing(root)
+            fun announcePreparing() = observer.onPreparing(root) { AppleMusicTopBarFactory.prepare(root, build, owner) }
+            announcePreparing()
             val listener = object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     if (!bindings.current(owner, root)) return
                     runCatching {
-                        observer.onPreparing(root)
+                        announcePreparing()
                         scheduleBinding(owner, root)
                     }.onFailure { fail(owner, it, root) }
                 }

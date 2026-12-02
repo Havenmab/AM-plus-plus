@@ -1,3 +1,6 @@
 <resources>
     <string name="xposed_description">Apple Music 增强模块：平板双栏、双向歌词模糊、自定义歌词与歌词字体、歌曲名修正、手机液态玻璃底栏</string>
+    <string name="top_bar_menu">工具栏菜单</string>
+    <string name="top_bar_menu_expanded">已展开</string>
+    <string name="top_bar_menu_collapsed">已收起</string>
 </resources>

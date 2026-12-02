@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.ViewBackdrop
-import java.util.IdentityHashMap
 import kotlin.math.roundToInt
 
 /** The page and its Compose chrome sample the same native content as navigation and the mini player. */
@@ -53,7 +52,11 @@ internal class FragmentTopBarGlass(
     private var failurePending = false
     private val position = IntArray(2)
     private val origin = IntArray(2)
+    private val windowOrigin = IntArray(2)
     private val visible = Rect()
+    private val marginResource = root.resources.getIdentifier("endMargin", "dimen", root.context.packageName)
+    private var leftEdge = 0
+    private var rightEdge = 0
 
     val needsBackdrop: Boolean
         get() = foreground && pageVisible && !closed && (leading != null || trailing != null)
@@ -65,9 +68,8 @@ internal class FragmentTopBarGlass(
                 it.anchor.getLocationInWindow(position)
                 if (rtl) -position[0] else position[0]
             }.partition { it.icon == TopBarActionIcon.Back || it.icon == TopBarActionIcon.Sidebar }
-            leading = replace(leading, start)
-            trailing = replace(trailing, end)
-            if (leading == null && trailing == null) removeOverlay()
+            leading = updateCluster(leading, start, alignEnd = false)
+            trailing = updateCluster(trailing, end, alignEnd = true)
             root.invalidate()
         }
     }
@@ -121,22 +123,27 @@ internal class FragmentTopBarGlass(
             if (configuration != updated) configuration = Configuration(updated)
             val parent = overlay ?: return@safely
             parent.getLocationInWindow(origin)
+            val window = root.rootView
+            window.getLocationInWindow(windowOrigin)
+            val insets = root.rootWindowInsets?.getInsets(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            val margin = if (marginResource != 0) root.resources.getDimensionPixelSize(marginResource)
+                else (16 * root.resources.displayMetrics.density).roundToInt()
+            leftEdge = maxOf(0, windowOrigin[0] + (insets?.left ?: 0) - origin[0]) + margin
+            rightEdge = minOf(parent.width, windowOrigin[0] + window.width - (insets?.right ?: 0) - origin[0]) - margin
             leading?.position()
             trailing?.position()
         }
         return true
     }
 
-    private fun replace(previous: Cluster?, actions: List<TopBarAction>): Cluster? {
-        if (actions.isEmpty()) {
-            previous?.close()
-            return null
-        }
-        if (previous != null && previous.matches(actions)) {
+    private fun updateCluster(previous: Cluster?, actions: List<TopBarAction>, alignEnd: Boolean): Cluster? {
+        if (previous != null) {
             previous.update(actions)
             return previous
         }
-        previous?.close()
+        if (actions.isEmpty()) return null
         val parent = overlay ?: object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -154,17 +161,38 @@ internal class FragmentTopBarGlass(
             this@FragmentTopBarGlass.overlay = this
             tree = root.viewTreeObserver.also { it.addOnPreDrawListener(this@FragmentTopBarGlass) }
         }
-        return Cluster(actions, parent)
+        return Cluster(actions, parent, alignEnd)
     }
 
-    private inner class Cluster(initial: List<TopBarAction>, private val parent: FrameLayout) : AutoCloseable {
+    private fun releaseEmptyCluster(cluster: Cluster) {
+        root.post {
+            safely {
+                if (cluster.hasActions) return@safely
+                if (leading === cluster) leading = null
+                else if (trailing === cluster) trailing = null
+                else return@safely
+                cluster.close()
+                if (leading == null && trailing == null) removeOverlay()
+                root.invalidate()
+            }
+        }
+    }
+
+    private inner class Cluster(
+        initial: List<TopBarAction>,
+        private val parent: FrameLayout,
+        private val alignEnd: Boolean,
+    ) : AutoCloseable {
         private var actions by mutableStateOf(initial)
+        val hasActions get() = actions.isNotEmpty()
         private val menu = TopBarMenuPresenter()
-        private val slots = IdentityHashMap<View, ComposeRect>()
         private val bounds = Rect()
         private var sizeDp by mutableStateOf(44.dp)
         private var drawn = false
         private var replacing = false
+        private var nativeHidden: Boolean? = null
+        private var touchWidth = 0
+        private var islandWidth = 0
         val glass = GlassHostView(context, bleedDp = 32, traceName = "AM++/topBar", retainTouchStream = true).apply {
             contentAlpha = .001f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -184,42 +212,48 @@ internal class FragmentTopBarGlass(
                             root.postInvalidateOnAnimation()
                         }
                     }, buttonSize = sizeDp, accent = accent, adaptiveForeground = adaptiveForeground,
-                        onSlotPositioned = { action, bounds -> slots[action.anchor] = bounds },
-                        onAction = { action -> if (replacing) safely(action.onClick) },
+                        menu = menu, menuBackdrop = backdrop, alignEnd = alignEnd,
+                        onEmpty = { releaseEmptyCluster(this@Cluster) },
+                        onAction = { action ->
+                            if (replacing) actions.firstOrNull { it.anchor === action.anchor && it.enabled }
+                                ?.let { safely(it.onClick) }
+                        },
                     )
-                    TopBarActionMenus(menu, backdrop, accent)
                 }
             }
             this@Cluster.parent.addView(this, FrameLayout.LayoutParams(1, 1))
             foreground(this@FragmentTopBarGlass.foreground)
         }
 
-        fun matches(next: List<TopBarAction>): Boolean = actions.size == next.size && actions.indices.all {
-            actions[it].anchor === next[it].anchor && actions[it].icon == next[it].icon
-        }
-
         fun update(next: List<TopBarAction>) {
             if (actions == next) return
-            if (replacing) {
-                actions.indices.forEach { i ->
-                    if (actions[i].setReplaced !== next[i].setReplaced) {
-                        actions[i].setReplaced(false)
-                        next[i].setReplaced(true)
-                    }
-                }
+            actions.forEach { old ->
+                if (next.none { it.anchor === old.anchor }) old.setReplaced(false)
+            }
+            menu.dismissUnless { anchor -> next.any { it.anchor === anchor } }
+            next.forEach { action ->
+                nativeHidden?.let(action.setNativeHidden)
+                action.setReplaced(replacing)
             }
             actions = next
         }
 
         fun owns(anchor: View): Boolean = replacing && actions.any { it.anchor === anchor }
 
-        fun showMenu(model: TopBarMenu): Boolean = menu.show(model.anchor, model, slot = slots[model.anchor])
+        fun showMenu(model: TopBarMenu): Boolean = menu.show(model.anchor, model)
 
-        fun hit(x: Float, y: Float): Boolean =
-            replacing && !failurePending && x >= glass.translationX && x < glass.translationX + glass.width &&
+        fun hit(x: Float, y: Float): Boolean {
+            val atRight = alignEnd != (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            val left = glass.translationX + if (atRight) glass.width - touchWidth else 0
+            return hasActions && replacing && !failurePending && x >= left && x < left + touchWidth &&
                 y >= glass.translationY && y < glass.translationY + glass.height
+        }
 
         fun position() {
+            if (!hasActions) {
+                touchWidth = 0
+                return
+            }
             bounds.setEmpty()
             for (action in actions) {
                 val view = action.anchor
@@ -235,17 +269,21 @@ internal class FragmentTopBarGlass(
             }
             val density = root.resources.displayMetrics.density
             val gap = (8 * density).roundToInt()
+            val available = rightEdge - leftEdge
             val button = minOf((44 * density).roundToInt(), bounds.height(),
-                (bounds.width() - gap * (actions.size - 1)) / actions.size)
+                (minOf(bounds.width(), available) - gap * (actions.size - 1)) / actions.size)
             if (button < (30 * density).roundToInt()) {
-                reveal(false)
+                reveal(false, hideNative = false)
                 return
             }
-            val width = button * actions.size + gap * (actions.size - 1)
-            val x = bounds.centerX() - width / 2
+            touchWidth = button * actions.size + gap * (actions.size - 1)
+            // Keep room for departing buttons while the material animates to its next width.
+            islandWidth = maxOf(islandWidth, touchWidth).coerceAtMost(available)
+            val atRight = alignEnd != (root.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            val x = if (atRight) rightEdge - islandWidth else leftEdge
             val y = bounds.centerY() - button / 2
-            if (x < 0 || y < 0 || x + width > parent.width || y + button > parent.height) {
-                reveal(false)
+            if (y < 0 || y + button > parent.height) {
+                reveal(false, hideNative = false)
                 return
             }
             sizeDp = (button / density).dp
@@ -255,18 +293,20 @@ internal class FragmentTopBarGlass(
                 glass.translationX = x.toFloat()
                 glass.translationY = y.toFloat()
             }
-            val needsLayout = params.width != width || params.height != button
-            if (needsLayout) {
-                params.width = width
+            if (params.width != islandWidth || params.height != button) {
+                params.width = islandWidth
                 params.height = button
                 glass.layoutParams = params
-                drawn = false
             }
             if (moved && drawn) backdrop.invalidateConsumers()
-            reveal(drawn && backdrop.ready && glass.width == width && glass.height == button)
+            reveal(drawn && backdrop.ready, hideNative = true)
         }
 
-        fun reveal(ready: Boolean) {
+        fun reveal(ready: Boolean, hideNative: Boolean? = null) {
+            if (hideNative != null && nativeHidden != hideNative) {
+                actions.forEach { it.setNativeHidden(hideNative) }
+                nativeHidden = hideNative
+            }
             if (replacing == ready) return
             replacing = ready
             if (!ready) menu.dismiss()
@@ -325,7 +365,7 @@ internal class FragmentTopBarGlass(
             if (!AppleMusicTopBarFactory.supports(build)) return null
             return runCatching {
                 val presenter = FragmentTopBarGlass(root, moduleContext(), backdrop)
-                val subscription = AppleMusicTopBarFactory.install(root, build, presenter)
+                val subscription = AppleMusicTopBarFactory.install(root, presenter)
                 if (subscription == null) {
                     presenter.close()
                     null

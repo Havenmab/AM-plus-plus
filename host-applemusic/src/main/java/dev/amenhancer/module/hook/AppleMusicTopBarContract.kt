@@ -12,8 +12,8 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
         loader, names.getJSONObject("members"), "topBarActions.members",
         FragmentMemberRequirements(
             methods = setOf("button", "materialize", "local", "slotKey", "positioned", "graphicsLayer", "setAlpha", "mutableState",
-                "getState", "setState", "invokeClick", "isAttached", "size", "localToWindow"),
-            fields = setOf("localView", "unit", "sortCallbackVariant", "buttonContent", "buttonLabel"),
+                "getState", "setState", "invokeClick", "isAttached", "size", "localToWindow", "childManager", "fragmentView"),
+            fields = setOf("localView", "unit", "sortCallbackVariant", "buttonContent", "buttonLabel", "primaryFragment"),
         ),
     )
     private val labels = names.getJSONObject("labels")
@@ -34,12 +34,20 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
     private val isAttached = members.method("isAttached")
     private val size = members.method("size")
     private val localToWindow = members.method("localToWindow")
+    private val childManager = members.method("childManager")
+    private val fragmentView = members.method("fragmentView")
+    private val primaryFragment = members.field("primaryFragment")
     private val localView = members.field("localView").get(null)
     private val unit = members.field("unit").get(null)
     private val callbackClass = positioned.parameterTypes[1]
     private val callbackLoader = callbackClass.classLoader
     val button = members.method("button")
     val materialize = members.method("materialize")
+    val pageContainer = names.getString("pageContainer")
+
+    fun pageManager(owner: Any): Any = checkNotNull(childManager.invoke(owner))
+
+    fun primaryPage(manager: Any): View? = primaryFragment.get(manager)?.let { fragmentView.invoke(it) as? View }
 
     fun label(slot: Any): String? {
         val content = buttonContent.get(slot) ?: return null
@@ -78,10 +86,10 @@ internal class AppleMusicTopBarContract(loader: ClassLoader, names: JSONObject) 
         return if (id != 0) context.getString(id) else label
     }
 
-    fun newReplacementState(): Any = checkNotNull(mutableState.invoke(null, false))
+    fun newVisibilityState(hidden: Boolean): Any = checkNotNull(mutableState.invoke(null, hidden))
 
-    fun setReplaced(state: Any, replaced: Boolean) {
-        setState.invoke(state, replaced)
+    fun setNativeHidden(state: Any, hidden: Boolean) {
+        setState.invoke(state, hidden)
     }
 
     fun wrap(modifier: Any, state: Any, onPosition: (Any) -> Unit): Any {

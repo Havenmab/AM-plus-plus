@@ -18,12 +18,16 @@ internal class AppleMusicTopBarMenuContract(loader: ClassLoader, names: JSONObje
                 "isActionSelected", "getCurrentData",
                 "presentComposeDropdown", "isDropdownExpanded", "setDropdownExpanded", "invokeDropdownAction",
                 "navigateLibraryDropdown",
+                "toMediaEntity", "getLibraryAttributes", "getPlaylistSortDescriptor", "getPlaylistSortOption",
+                "getPlaylistSortLabel", "showDialog", "getPlaylistSortModel",
+                "setPlaylistSortSelection", "dispatchPlaylistSortSelection", "destroyPlaylistSortView",
             ),
             fields = setOf(
                 "composeMenuState", "composeMenuContent", "composeViewModel", "composeSortAction",
                 "composeFilterAction", "libraryRowLabel", "libraryRowId", "libraryRowSelected",
                 "fragmentDialog", "shareBinding", "shareRecycler", "epoxyController", "shareCallback",
                 "shareHeaderId", "moreViewModel", "moreCallback", "moreSubject", "moreActions", "moreShortcuts",
+                "actionCallbackSubject",
                 "dropdownRows", "dropdownRowLabel", "dropdownRowAction",
                 "libraryDropdownRows", "libraryDropdownContext", "libraryDropdownAccount",
             ),
@@ -104,6 +108,19 @@ internal class AppleMusicTopBarMenuContract(loader: ClassLoader, names: JSONObje
     val moreShortcuts = members.field("moreShortcuts")
     val buildActionRow = members.method("buildActionRow")
     val clickActionRow = members.method("clickActionRow")
+    val actionCallbackSubject = members.field("actionCallbackSubject")
+
+    val toMediaEntity = members.method("toMediaEntity")
+    val getLibraryAttributes = members.method("getLibraryAttributes")
+    val getPlaylistSortDescriptor = members.method("getPlaylistSortDescriptor")
+    val getPlaylistSortOption = members.method("getPlaylistSortOption")
+    val getPlaylistSortLabel = members.method("getPlaylistSortLabel")
+    val showDialog = members.method("showDialog")
+    val getPlaylistSortModel = members.method("getPlaylistSortModel")
+    val setPlaylistSortSelection = members.method("setPlaylistSortSelection")
+    val dispatchPlaylistSortSelection = members.method("dispatchPlaylistSortSelection")
+    val destroyPlaylistSortView = members.method("destroyPlaylistSortView")
+    val playlistSortCloseEvent = names.getInt("playlistSortCloseEvent")
 
     val getCollectionId = members.method("getCollectionId")
     val getCollectionTitle = members.method("getCollectionTitle")

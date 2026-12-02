@@ -21,6 +21,8 @@ internal class AppleMusicTopBarMenus(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val replacedDialogs = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+    private val playlistSortSelections = IdentityHashMap<Any, Int>()
+    private var pendingPlaylistSort: Int? = null
     private var nextErrorLog = 0L
 
     fun install(scope: HookRegistrationScope) {
@@ -29,8 +31,14 @@ internal class AppleMusicTopBarMenus(
         install(scope, contract.presentComposeDropdown, ::showComposeDropdown)
         installDialogCapture(scope, contract.createShareView, ::showShare)
         installDialogCapture(scope, contract.createMoreView, ::showMore)
+        installPlaylistSort(scope)
         installDialogLifecycle(scope)
-        scope.onClose { mainHandler.post { replacedDialogs.toList().forEach(::dismissDialog) } }
+        scope.onClose {
+            mainHandler.post {
+                playlistSortSelections.clear()
+                replacedDialogs.toList().forEach(::dismissDialog)
+            }
+        }
     }
 
     private fun install(
@@ -207,11 +215,53 @@ internal class AppleMusicTopBarMenus(
 
             override fun afterHookedMethod(param: MethodHookParam) {
                 val dialog = param.extras[DIALOG_EXTRA] as? Dialog ?: return
-                runCatching { contract.fragmentDialog.set(param.thisObject, dialog) }
-                    .onFailure { reportFailure("restore action sheet dialog", it) }
+                val fragment = param.thisObject ?: return
+                runCatching {
+                    contract.fragmentDialog.set(fragment, dialog)
+                    val selection = playlistSortSelections.remove(fragment) ?: return
+                    mainHandler.post { applyPlaylistSort(fragment, selection) }
+                }.onFailure { reportFailure("restore action sheet dialog", it) }
             }
         }
         check(ModernXposedRuntime.hookMethod(contract.startDialog, hook, scope)) { "Top bar dialog lifecycle hook refused" }
+    }
+
+    private fun installPlaylistSort(scope: HookRegistrationScope) {
+        val sortDialogClass = contract.getPlaylistSortModel.declaringClass
+        val show = object : ModernMethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val fragment = param.thisObject ?: return
+                if (param.throwable != null || fragment.javaClass != sortDialogClass) return
+                val selection = pendingPlaylistSort ?: return
+                playlistSortSelections[fragment] = selection
+                replacedDialogs.add(fragment)
+            }
+        }
+        check(ModernXposedRuntime.hookMethod(contract.showDialog, show, scope,
+            shouldDispatch = { pendingPlaylistSort != null && Looper.myLooper() == Looper.getMainLooper() }))
+        val destroy = object : ModernMethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                param.thisObject?.let(::releasePlaylistSort)
+            }
+        }
+        check(ModernXposedRuntime.hookMethod(contract.destroyPlaylistSortView, destroy, scope))
+    }
+
+    private fun releasePlaylistSort(fragment: Any) {
+        playlistSortSelections.remove(fragment)
+        replacedDialogs.remove(fragment)
+    }
+
+    private fun applyPlaylistSort(fragment: Any, selection: Int) {
+        if (fragment !in replacedDialogs) return
+        runCatching {
+            val model = checkNotNull(contract.getPlaylistSortModel.invoke(fragment))
+            contract.setPlaylistSortSelection.invoke(model, selection)
+            contract.dispatchPlaylistSortSelection.invoke(model, contract.playlistSortCloseEvent)
+        }.onFailure {
+            reportFailure("apply playlist sorting", it)
+            dismissDialog(fragment)
+        }
     }
 
     private fun showShare(fragment: Any, anchor: View) {
@@ -259,18 +309,51 @@ internal class AppleMusicTopBarMenus(
             val row = contract.buildActionRow.invoke(data, anchor.context, action, subject) ?: return
             val label = contract.getCollectionTitle.invoke(row) as? CharSequence ?: return
             val icon = actionIcon(action)
+            val enabled = contract.isActionEnabled.invoke(row) as Boolean
+            val dispatch = {
+                dispatchRow(fragment, contract.clickActionRow, callback, firstAction + index, anchor, row)
+            }
             items += TopBarMenuItem(
                 label = label,
                 icon = icon,
                 selected = contract.isActionSelected.invoke(row) as Boolean,
-                enabled = contract.isActionEnabled.invoke(row) as Boolean,
+                enabled = enabled,
+                children = if (enabled && icon == TopBarActionIcon.Sort) {
+                    playlistSortRows(anchor.context, callback, dispatch)
+                } else emptyList(),
             ) {
-                dispatchAnchored(anchor, icon) {
-                    dispatchRow(fragment, contract.clickActionRow, callback, firstAction + index, anchor, row)
-                }
+                dispatchAnchored(anchor, icon, dispatch)
             }
         }
         showDialogMenu(fragment, TopBarActionIcon.More, title, items)
+    }
+
+    private fun playlistSortRows(context: Context, callback: Any, dispatch: () -> Unit): List<TopBarMenuItem> {
+        return runCatching {
+            // The native Sort action passes the callback's subject to the sort fragment.
+            val subject = contract.actionCallbackSubject.get(callback) ?: return emptyList()
+            val entity = contract.toMediaEntity.invoke(null, subject) ?: return emptyList()
+            val attributes = contract.getLibraryAttributes.invoke(entity)
+            val selected = if (contract.getPlaylistSortDescriptor.declaringClass.isInstance(attributes)) {
+                contract.getPlaylistSortDescriptor.invoke(attributes) as Int
+            } else null
+            contract.getPlaylistSortOption.declaringClass.enumConstants.map { option ->
+                val descriptor = contract.getPlaylistSortOption.invoke(option) as Int
+                val label = context.getText(contract.getPlaylistSortLabel.invoke(option) as Int)
+                TopBarMenuItem(label, selected = descriptor == selected) {
+                    // The native fragment applies ascending/descending and refreshes the playlist.
+                    pendingPlaylistSort = descriptor
+                    try {
+                        dispatch()
+                    } finally {
+                        pendingPlaylistSort = null
+                    }
+                }
+            }
+        }.getOrElse {
+            reportFailure("read playlist sorting", it)
+            emptyList()
+        }
     }
 
     private fun actionIcon(action: Any?): TopBarActionIcon? = when ((action as? Enum<*>)?.name) {

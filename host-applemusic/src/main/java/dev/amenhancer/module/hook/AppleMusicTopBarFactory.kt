@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import dev.amenhancer.host.applemusic.AppleMusicHostProfiles
+import dev.amenhancer.module.ModuleConstants
 import org.json.JSONObject
 import java.util.IdentityHashMap
 
@@ -26,21 +27,20 @@ object AppleMusicTopBarFactory {
 
     fun supports(build: TargetBuild): Boolean = document(build) != null
 
-    fun prepare(root: ViewGroup, build: TargetBuild) {
+    internal fun prepare(root: ViewGroup, build: TargetBuild, owner: Any) {
         if (sessions.containsKey(root)) return
         val document = document(build) ?: return
         runCatching {
             val loader = root.context.classLoader
             val runtime = runtimes.getOrPut(loader to build) { AppleMusicTopBarRuntime(loader, document) }
-            sessions[root] = runtime.prepare(root) { sessions.remove(root) }
+            sessions[root] = runtime.prepare(root, owner) { sessions.remove(root) }
         }.onFailure { reportToolbarFailure("prepare toolbar", it) }
     }
 
-    fun install(root: ViewGroup, build: TargetBuild, presenter: TopBarActionPresenter): HostSubscription? {
-        prepare(root, build)
+    fun install(root: ViewGroup, presenter: TopBarActionPresenter): HostSubscription? {
         val session = sessions[root] ?: return null
-        session.bind(presenter)
-        return HostSubscription { session.close() }
+        runCatching { session.bind(presenter) }.onFailure { session.close() }.getOrThrow()
+        return HostSubscription { session.unbind(presenter) }
     }
 
     fun release(root: ViewGroup) {
@@ -50,6 +50,7 @@ object AppleMusicTopBarFactory {
 
 private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject) {
     private val contract = AppleMusicTopBarContract(loader, document.getJSONObject("topBarActions"))
+    private val playerSheetName = document.getJSONObject("fragmentChrome").getJSONObject("resources").getString("playerSheet")
     private val scope = HookRegistrationScope()
     private val sessions = IdentityHashMap<ViewGroup, Session>()
     private var composing: ButtonComposition? = null
@@ -78,8 +79,8 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
         }
     }
 
-    fun prepare(root: ViewGroup, onClose: () -> Unit): Session =
-        Session(root) {
+    fun prepare(root: ViewGroup, owner: Any, onClose: () -> Unit): Session =
+        Session(root, owner) {
             sessions.remove(root)
             onClose()
         }.also { sessions[root] = it }
@@ -96,7 +97,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
                     val callback = param.args[2] ?: return
                     val composer = param.args[5] ?: return
                     val owner = contract.ownerView(composer) ?: return
-                    val session = sessionFor(owner) ?: return
+                    val session = sessionFor(owner)?.takeIf { it.ownsToolbar(owner) } ?: return
                     val icon = session.icon(owner.context, label, callback) ?: return
                     composing = ButtonComposition(session, owner, icon, label, callback)
                 }.onFailure { reportToolbarFailure("read toolbar action", it) }
@@ -163,8 +164,12 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
         return accepted == true
     }
 
-    inner class Session(private val root: ViewGroup, private val onClose: () -> Unit) :
+    inner class Session(private val root: ViewGroup, owner: Any, private val onClose: () -> Unit) :
         AutoCloseable, View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+        private val pageManager = contract.pageManager(owner)
+        private val pageContainer = requireView(contract.pageContainer)
+        private val playerSheet = requireView(playerSheetName)
+        private var activePage: View? = null
         private val actions = IdentityHashMap<View, MutableMap<Long, Entry>>()
         private var labelConfiguration: Configuration? = null
         private var labels = emptyMap<String, TopBarActionIcon>()
@@ -173,12 +178,24 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
         private var tree: ViewTreeObserver? = null
         private var closed = false
         private var failed = false
+        private var holdForPresenter = true
         private val position = IntArray(2)
         private val ownerPosition = IntArray(2)
         private val bounds = Rect()
         private val visibleOwner = Rect()
         var presenter: TopBarActionPresenter? = null
             private set
+
+        // Keep cold start responsive and restore native controls if glass never activates.
+        private val finishPreparation = Runnable {
+            if (!closed && presenter == null) runCatching {
+                holdForPresenter = false
+                forEachEntry { it.setNativeHidden(false) }
+            }.onFailure {
+                reportToolbarFailure("release toolbar preparation", it)
+                close()
+            }
+        }
 
         init {
             root.addOnAttachStateChangeListener(this)
@@ -187,9 +204,40 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
         fun bind(presenter: TopBarActionPresenter) {
             check(this.presenter == null && !closed)
+            root.removeCallbacks(finishPreparation)
+            forEachEntry { it.setNativeHidden(true) }
             this.presenter = presenter
             root.invalidate()
         }
+
+        fun unbind(presenter: TopBarActionPresenter) {
+            if (this.presenter !== presenter) return
+            if (menuRequest?.entry?.session === this) menuRequest = null
+            this.presenter = null
+            holdForPresenter = false
+            published = emptyList()
+            root.removeCallbacks(mountAnchors)
+            runCatching {
+                forEachEntry {
+                    it.setReplaced(false)
+                    it.setNativeHidden(false)
+                }
+            }.onFailure {
+                reportToolbarFailure("unbind toolbar presenter", it)
+                close()
+            }
+        }
+
+        private fun requireView(name: String): View {
+            val id = root.resources.getIdentifier(name, "id", ModuleConstants.TARGET_PACKAGE)
+            return checkNotNull(root.findViewById<View>(id)) { "Toolbar host view $name missing" }
+        }
+
+        private inline fun forEachEntry(block: (Entry) -> Unit) {
+            actions.values.forEach { entries -> entries.values.forEach(block) }
+        }
+
+        fun ownsToolbar(owner: View): Boolean = !contains(playerSheet, owner)
 
         fun icon(context: Context, label: String, action: Any): TopBarActionIcon? {
             val configuration = context.resources.configuration
@@ -204,7 +252,9 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             if (closed || failed) return modifier
             val entries = actions.getOrPut(action.owner) { HashMap() }
             val label = contract.actionLabel(action.owner.context, action.icon, action.label)
-            val entry = entries.getOrPut(key) { Entry(this, root.context, action.icon, label, action.callback) }
+            val entry = entries.getOrPut(key) {
+                Entry(this, root.context, action.icon, label, action.callback, holdForPresenter || presenter != null)
+            }
             entry.update(action.icon, label, action.callback)
             return entry.modifier(modifier)
         }
@@ -214,6 +264,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
         override fun onViewAttachedToWindow(v: View) {
             tree = root.viewTreeObserver.also { it.addOnPreDrawListener(this) }
+            if (presenter == null) root.postDelayed(finishPreparation, PREPARATION_TIMEOUT_MS)
         }
 
         override fun onViewDetachedFromWindow(v: View) {
@@ -239,13 +290,19 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
                 return
             }
             if (layer.width <= 0 || layer.height <= 0) return
+            val primary = contract.primaryPage(pageManager)
+            // A new destination can become primary before its view has completed layout.
+            // Keep the outgoing page only until the incoming one can supply its own bounds.
+            if (primary?.isLaidOut == true && contains(pageContainer, primary)) activePage = primary
+            if (activePage?.isAttachedToWindow != true) activePage = null
             layer.getLocationInWindow(position)
             val next = ArrayList<TopBarAction>(published.size)
             val owners = actions.iterator()
             while (owners.hasNext()) {
                 val (owner, entries) = owners.next()
                 val alive = owner.isAttachedToWindow
-                val visible = alive && owner.isShown && owner.alpha > .001f && owner.getLocalVisibleRect(visibleOwner)
+                val inPage = !contains(pageContainer, owner) || activePage?.let { contains(it, owner) } == true
+                val visible = alive && inPage && owner.isShown && owner.alpha > .001f && owner.getLocalVisibleRect(visibleOwner)
                 if (visible) {
                     owner.getLocationInWindow(ownerPosition)
                     visibleOwner.offset(ownerPosition[0] - position[0], ownerPosition[1] - position[1])
@@ -289,6 +346,7 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             closed = true
             if (menuRequest?.entry?.session === this) menuRequest = null
             onClose()
+            root.removeCallbacks(finishPreparation)
             root.removeCallbacks(mountAnchors)
             root.removeOnAttachStateChangeListener(this)
             tree?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
@@ -307,18 +365,20 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
     inner class Entry(
         val session: Session, context: Context, icon: TopBarActionIcon, label: String, private var callback: Any,
+        private var nativeHidden: Boolean,
     ) {
         val anchor = View(context)
-        private val state = contract.newReplacementState()
+        private val state = contract.newVisibilityState(nativeHidden)
         private var coordinates: Any? = null
         private var sourceModifier: Any? = null
         private var wrappedModifier: Any? = null
         var replaced = false
             private set
         private var released = false
+        private val hideNative: (Boolean) -> Unit = ::setNativeHidden
         private val replace: (Boolean) -> Unit = ::setReplaced
         private val dispatch: () -> Unit = ::click
-        var action = TopBarAction(anchor, icon, label, setReplaced = replace, onClick = dispatch)
+        var action = TopBarAction(anchor, icon, label, setNativeHidden = hideNative, setReplaced = replace, onClick = dispatch)
             private set
 
         fun update(icon: TopBarActionIcon, label: String, callback: Any) {
@@ -357,14 +417,19 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
             return anchor.width > 0 && anchor.height > 0
         }
 
-        fun setReplaced(replaced: Boolean) {
-            if (this.replaced == replaced || released) return
-            contract.setReplaced(state, replaced)
-            this.replaced = replaced
+        fun setNativeHidden(hidden: Boolean) {
+            if (nativeHidden == hidden || released) return
+            contract.setNativeHidden(state, hidden)
+            nativeHidden = hidden
+        }
+
+        fun setReplaced(active: Boolean) {
+            if (!released) replaced = active
         }
 
         fun release() {
             setReplaced(false)
+            setNativeHidden(false)
             released = true
             coordinates = null
             (anchor.parent as? ViewGroup)?.removeView(anchor)
@@ -386,6 +451,16 @@ private class AppleMusicTopBarRuntime(loader: ClassLoader, document: JSONObject)
 
     private companion object {
         const val MENU_REQUEST_MS = 2_500L
+        const val PREPARATION_TIMEOUT_MS = 750L
+
+        fun contains(parent: View, child: View): Boolean {
+            var current: View? = child
+            while (current != null) {
+                if (current === parent) return true
+                current = current.parent as? View
+            }
+            return false
+        }
     }
 }
 

@@ -34,9 +34,9 @@ internal object FragmentGlassRuntime {
         if (!FragmentChromeFactory.supports(build) || installation != null || failedInstall) return
         try {
             installation = FragmentChromeFactory.install(activity.classLoader, build, object : FragmentPlayerSurfaceObserver {
-                override fun onPreparing(root: ViewGroup) {
+                override fun onPreparing(root: ViewGroup, preparePageToolbar: () -> Unit) {
                     if (!config.settings().phoneLiquidGlassEnabled) return
-                    AppleMusicTopBarFactory.prepare(root, build)
+                    preparePageToolbar()
                     if (submittedHomeFrame) firstDraws.getOrPut(root) {
                         FragmentGlassFirstDraw(root) { config.settings().phoneLiquidGlassEnabled }
                     }

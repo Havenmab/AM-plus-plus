@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name" translatable="false">AM++</string>
     <string name="xposed_description">Apple Music enhancements: tablet dual-pane player, bidirectional lyric blur, custom lyrics and fonts, song title correction, and Liquid Glass navigation</string>
+    <string name="top_bar_menu">Toolbar menu</string>
+    <string name="top_bar_menu_expanded">Expanded</string>
+    <string name="top_bar_menu_collapsed">Collapsed</string>
 </resources>

@@ -6814,8 +6814,23 @@
     },
     "sortLabel": "sort_options",
     "sortCallbackVariant": 2,
+    "pageContainer": "tab_navigation_host",
     "members": {
       "methods": {
+        "childManager": {
+          "owner": "androidx.fragment.app.o",
+          "name": "getChildFragmentManager",
+          "parameters": [],
+          "returns": "androidx.fragment.app.G",
+          "static": false
+        },
+        "fragmentView": {
+          "owner": "androidx.fragment.app.o",
+          "name": "getView",
+          "parameters": [],
+          "returns": "android.view.View",
+          "static": false
+        },
         "button": {
           "owner": "Ba.C",
           "name": "e",
@@ -6952,6 +6967,11 @@
         }
       },
       "fields": {
+        "primaryFragment": {
+          "owner": "androidx.fragment.app.G",
+          "name": "y",
+          "type": "androidx.fragment.app.o"
+        },
         "buttonContent": {
           "owner": "H0.h",
           "name": "c",
@@ -6986,6 +7006,7 @@
     "composeContentArgument": 10,
     "actionSort": 2131361921,
     "actionFilter": 2131361899,
+    "playlistSortCloseEvent": 0,
     "allItems": 100,
     "favorites": 101,
     "favoritesLabel": 2132018674,
@@ -7223,6 +7244,87 @@
           "returns": "void",
           "static": false
         },
+        "toMediaEntity": {
+          "owner": "C9.e",
+          "name": "i",
+          "parameters": [
+            "com.apple.android.music.model.CollectionItemView"
+          ],
+          "returns": "com.apple.android.music.mediaapi.models.MediaEntity",
+          "static": true
+        },
+        "getLibraryAttributes": {
+          "owner": "com.apple.android.music.mediaapi.models.MediaEntity",
+          "name": "getLibraryAttributes",
+          "parameters": [],
+          "returns": "com.apple.android.music.mediaapi.models.internals.LibraryAttributes",
+          "static": false
+        },
+        "getPlaylistSortDescriptor": {
+          "owner": "com.apple.android.music.mediaapi.models.internals.PlaylistLibraryAttributes",
+          "name": "getSortDescriptor",
+          "parameters": [],
+          "returns": "int",
+          "static": false
+        },
+        "getPlaylistSortOption": {
+          "owner": "com.apple.android.music.common.actionsheet.M$a",
+          "name": "e",
+          "parameters": [],
+          "returns": "int",
+          "static": false,
+          "invocationOnly": true
+        },
+        "getPlaylistSortLabel": {
+          "owner": "com.apple.android.music.common.actionsheet.M$a",
+          "name": "g",
+          "parameters": [],
+          "returns": "int",
+          "static": false,
+          "invocationOnly": true
+        },
+        "showDialog": {
+          "owner": "androidx.fragment.app.DialogFragment",
+          "name": "show",
+          "parameters": [
+            "androidx.fragment.app.G",
+            "java.lang.String"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "getPlaylistSortModel": {
+          "owner": "com.apple.android.music.common.actionsheet.M",
+          "name": "e1",
+          "parameters": [],
+          "returns": "com.apple.android.music.common.actionsheet.PlaylistSortViewModel",
+          "static": false
+        },
+        "setPlaylistSortSelection": {
+          "owner": "com.apple.android.music.common.actionsheet.PlaylistSortViewModel",
+          "name": "setSortSelection",
+          "parameters": [
+            "java.lang.Integer"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "dispatchPlaylistSortSelection": {
+          "owner": "com.apple.android.music.common.actionsheet.PlaylistSortViewModel",
+          "name": "postEvent",
+          "parameters": [
+            "int"
+          ],
+          "returns": "void",
+          "static": false
+        },
+        "destroyPlaylistSortView": {
+          "owner": "com.apple.android.music.common.actionsheet.M",
+          "name": "onDestroyView",
+          "parameters": [],
+          "returns": "void",
+          "static": false
+        },
         "getCollectionId": {
           "owner": "com.apple.android.music.model.CollectionItemView",
           "name": "getId",
@@ -7321,6 +7423,11 @@
         }
       },
       "fields": {
+        "actionCallbackSubject": {
+          "owner": "com.apple.android.music.common.actionsheet.e",
+          "name": "W",
+          "type": "com.apple.android.music.model.CollectionItemView"
+        },
         "composeMenuState": {
           "owner": "com.apple.android.music.library.fragments.h",
           "name": "b",

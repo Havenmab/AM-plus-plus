@@ -47,6 +47,8 @@ internal class HleMetadataSurfaceBridge(
      * happened would have left it.
      */
     private val publishMetadataCache: () -> Boolean = { true },
+    /** Checks whether applied settings need metadata work and observes changes while idle. */
+    private val metadataActive: () -> Boolean,
     private val installation: HleMetadataInstallation,
     /**
      * Runs once before every resolution seam so the one-shot 「清空检索库」 signal
@@ -141,6 +143,7 @@ internal class HleMetadataSurfaceBridge(
             runtime = runtime,
             host = hosts.dataBinding,
             refreshQueue = refreshQueue,
+            metadataActive = metadataActive,
         )
         collectionSurfaceHooks = AppleCollectionSurfaceHooks(
             runtime = runtime,
@@ -179,6 +182,7 @@ internal class HleMetadataSurfaceBridge(
             catalogResolver = catalogResolver,
             host = hosts.listenNow,
             refreshQueue = refreshQueue,
+            metadataActive = metadataActive,
         )
         metadataApplier = AppleInAppMetadataApplier(
             runtime = runtime,

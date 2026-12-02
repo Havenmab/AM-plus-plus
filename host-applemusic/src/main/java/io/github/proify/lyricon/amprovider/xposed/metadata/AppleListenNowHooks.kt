@@ -198,6 +198,7 @@ internal class AppleListenNowHooks(
     private val catalogResolver: AppleInternalCatalogResolver,
     private val host: AppleListenNowHost,
     private val refreshQueue: AppleInAppMetadataRefreshQueue? = null,
+    private val metadataActive: () -> Boolean,
 ) {
     private companion object {
         const val MAX_LISTEN_NOW_ARTWORK_CONTINUITY_ENTRIES = 1_024
@@ -399,15 +400,13 @@ internal class AppleListenNowHooks(
                     ?: return@installConditionalVoidSkipHook false
                 val liveData = runCatching { delegateLiveDataField.get(delegate) }.getOrNull()
                     ?: return@installConditionalVoidSkipHook false
-                resolveInAppListenNowCatalogIdentity(
-                    liveData = liveData,
-                    delegateKey = inAppListenNowArtworkContinuityKey(delegate),
-                )
+                val delegateKey = inAppListenNowArtworkContinuityKey(delegate)
+                resolveInAppListenNowCatalogIdentity(liveData, delegateKey)
                 val seeded = inAppListenNowSeededArtwork[liveData]
                     ?: return@installConditionalVoidSkipHook false
                 val effectiveKey = preferredInAppListenNowArtworkKey(
                     builderKey = inAppListenNowArtworkKeysByLiveData[liveData],
-                    delegateKey = inAppListenNowArtworkContinuityKey(delegate),
+                    delegateKey = delegateKey,
                 )
                 val currentUrls = normalizedInAppArtworkValueUrls(
                     runCatching { liveDataGetValue.invoke(liveData) }.getOrNull()
@@ -468,6 +467,7 @@ internal class AppleListenNowHooks(
             requestResolution = false,
             retainEntityRef = true,
         )
+        if (!metadataActive()) return
         host.enrichLibraryEntity(mediaId, entity, kind, attributes)
 
         val entityType = localizedEntityTypeForInAppLibraryKind(kind)
@@ -553,7 +553,7 @@ internal class AppleListenNowHooks(
             liveData = WeakReference(liveData),
             builderKey = builderKey,
             initialCatalogId = directMediaId,
-            builtAlias = directMediaId?.let { mediaId ->
+            builtAlias = directMediaId?.takeIf { metadataActive() }?.let { mediaId ->
                 host.effectiveAlias(mediaId)?.let { alias ->
                     AppliedMetadataAlias(mediaId, alias)
                 }
@@ -605,6 +605,7 @@ internal class AppleListenNowHooks(
                 host.captureDataBinding(binding)
                 host.registerDataBinding(mediaId, binding)
                 registerInAppListenNowDataBinding(mediaId, binding)
+                if (!metadataActive()) return@installHook
                 val alias = host.effectiveAlias(mediaId) ?: return@installHook
                 val appliedAlias = AppliedMetadataAlias(mediaId, alias)
                 if (
@@ -740,6 +741,7 @@ internal class AppleListenNowHooks(
         host.captureDataBinding(binding)
         host.registerDataBinding(mediaId, binding)
         registerInAppListenNowDataBinding(mediaId, binding)
+        if (!metadataActive()) return
         host.effectiveAlias(mediaId)?.let { alias ->
             refreshDataBindings(mediaId, alias)
         }

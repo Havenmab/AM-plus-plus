@@ -26,12 +26,11 @@ data class RegionMetadataConfiguration(
     val localizedMetadataCache: Boolean = true,
 ) {
     /** The three controls projected onto the request seams; see [RegionTitleRequestPolicy]. */
-    val plan: RegionTitleRequestPlan
-        get() = RegionTitleRequestPolicy.plan(
-            region = region,
-            overrideAccountLanguage = overrideAccountLanguage,
-            restoreCjkOriginalMetadata = restoreCjkOriginalMetadata,
-        )
+    val plan: RegionTitleRequestPlan = RegionTitleRequestPolicy.plan(
+        region = region,
+        overrideAccountLanguage = overrideAccountLanguage,
+        restoreCjkOriginalMetadata = restoreCjkOriginalMetadata,
+    )
 
     /**
      * HLE's `AppleOrchestratorCatalogLanguageAssembly.shouldOverrideAccountLanguage`:

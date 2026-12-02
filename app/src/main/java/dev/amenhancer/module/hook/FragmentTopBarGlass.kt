@@ -287,6 +287,8 @@ internal class FragmentTopBarGlass(
         fun position() {
             if (!hasActions) {
                 touchWidth = 0
+                // The host anchor can detach before the presenter receives the empty group.
+                reveal(drawn && backdrop.ready && islandWidth > 0)
                 return
             }
             if (actions.singleOrNull() === retainedBack && retainedBack?.enabled == false) {

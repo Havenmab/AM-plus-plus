@@ -18,8 +18,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -35,6 +39,7 @@ import io.github.neoruaa.glasmio.glass.ToolbarActionTransform
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sqrt
@@ -71,19 +76,29 @@ internal fun TopBarActionLayout(
     val current by rememberUpdatedState(active)
     val currentOnEmpty by rememberUpdatedState(onEmpty)
     val retained = remember { mutableStateMapOf<ActionKey, ActionSlot>() }
-    SideEffect { retained.putAll(active) }
+    var lastActionCount by remember { mutableIntStateOf(actions.size) }
+    SideEffect {
+        retained.putAll(active)
+        if (actions.isNotEmpty()) lastActionCount = actions.size
+    }
     val slots = retained.filterKeys { it !in active } + active
     val density = LocalDensity.current
     val button = with(density) { buttonSize.roundToPx() }
     val step = button + with(density) { 8.dp.roundToPx() }
-    val targetWidth = if (actions.isEmpty()) 0 else button + step * actions.lastIndex
+    // A departing group keeps its width. Only changes within a group resize the glass.
+    val actionCount = if (actions.isEmpty()) lastActionCount else actions.size
+    val targetWidth = if (actionCount == 0) 0 else button + step * (actionCount - 1)
     val width by animateFloatAsState(
         targetWidth.toFloat(), spring(dampingRatio = ToolbarDamping, stiffness = ToolbarStiffness),
+    )
+    val presence by animateFloatAsState(
+        if (actions.isEmpty()) 0f else 1f,
+        spring(dampingRatio = ToolbarDamping, stiffness = ToolbarStiffness),
     )
     val atRight = alignEnd != (LocalLayoutDirection.current == LayoutDirection.Rtl)
     var containerWidth by remember { mutableIntStateOf(0) }
     var containerHeight by remember { mutableIntStateOf(0) }
-    val empty = slots.isEmpty() && width <= 0f
+    val empty = slots.isEmpty() && actions.isEmpty()
     LaunchedEffect(empty) { if (empty) currentOnEmpty() }
     val actionKeys = active.keys.toList()
     var previousKeys by remember { mutableStateOf(actionKeys) }
@@ -108,10 +123,15 @@ internal fun TopBarActionLayout(
     val visualTop = { (containerHeight - button) / 2f }
 
     GlasmioToolbarActionHost(
-        modifier = Modifier.fillMaxSize().onSizeChanged {
-            containerWidth = it.width
-            containerHeight = it.height
-        },
+        modifier = Modifier.fillMaxSize()
+            .onSizeChanged {
+                containerWidth = it.width
+                containerHeight = it.height
+            }
+            .graphicsLayer {
+                alpha = presence.coerceIn(0f, 1f)
+                outsets = LayerOutsets(64.dp, 64.dp, 64.dp, 64.dp)
+            },
         presentationBounds = {
             val extent = visualWidth()
             val left = visualLeft()
@@ -120,8 +140,9 @@ internal fun TopBarActionLayout(
         },
         presentationTransform = {
             val extent = visualWidth()
-            val scaleX = toolbarPulseScale(horizontalPulse.value, extent, pulseLimit)
-            val scaleY = toolbarPulseScale(verticalPulse.value, button.toFloat(), pulseLimit)
+            val presenceScale = 1.2f - .2f * presence.coerceIn(0f, 1f)
+            val scaleX = toolbarPulseScale(horizontalPulse.value, extent, pulseLimit) * presenceScale
+            val scaleY = toolbarPulseScale(verticalPulse.value, button.toFloat(), pulseLimit) * presenceScale
             ToolbarActionTransform(
                 scaleX = scaleX,
                 scaleY = scaleY,
@@ -152,7 +173,11 @@ internal fun TopBarActionLayout(
                                 if (live) 1f else 0f,
                                 spring(dampingRatio = ToolbarDamping, stiffness = ToolbarStiffness),
                             )
-                            if (id !in current) retained.remove(id)
+                            if (!live) {
+                                // The shell needs a member even after the last glyph has faded.
+                                snapshotFlow { current.isNotEmpty() || presence == 0f }.first { it }
+                                if (id !in current) retained.remove(id)
+                            }
                         }
                         Box(
                             Modifier.graphicsLayer {
@@ -160,6 +185,9 @@ internal fun TopBarActionLayout(
                                 alpha = progress
                                 scaleX = .2f + .8f * progress
                                 scaleY = scaleX
+                                outsets = LayerOutsets(32.dp, 32.dp, 32.dp, 32.dp)
+                                val blur = 10.dp.toPx() * (1f - progress)
+                                renderEffect = if (blur > .01f) BlurEffect(blur, blur, TileMode.Decal) else null
                             }
                                 .then(if (live) Modifier else Modifier.clearAndSetSemantics {}),
                         ) {

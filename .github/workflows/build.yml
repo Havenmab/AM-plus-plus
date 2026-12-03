@@ -32,9 +32,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify pinned glass renderer
-        run: python3 scripts/verify-glass-reference.py
-
       - name: Verify architecture and exact host profiles
         run: |
           python3 scripts/verify-architecture.py

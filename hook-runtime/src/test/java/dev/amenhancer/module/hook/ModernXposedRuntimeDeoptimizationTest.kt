@@ -15,9 +15,8 @@ class ModernXposedRuntimeDeoptimizationTest {
         val source = projectFile(
             "src/main/java/dev/amenhancer/module/hook/ModernXposedRuntime.kt",
         )
-        val hookMethod = source.substringAfter(
-            "fun hookMethod(executable: Executable, callback: ModernMethodHook, scope: HookRegistrationScope? = null): Boolean {",
-        ).substringBefore("    fun hookAllMethods")
+        val hookMethod = source.substringAfter("    fun hookMethod(")
+            .substringBefore("    fun hookAllMethods")
 
         assertTrue(hookMethod.contains("activeModule.deoptimize(executable)"))
         assertTrue(

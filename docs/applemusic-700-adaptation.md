@@ -87,7 +87,7 @@
 | 1599 宿主静态 | 51 项，0 失败，包含玻璃入口 |
 | Profile / 架构 / 玻璃参考 | 五个 profile、314 个 HLE 目标；旧冻结映射与候选顺序不变；模块边界通过；32 个上游文件和 2 个已声明补丁 hash 通过 |
 
-复现命令（Windows 使用 pwsh7；此工作区按 RTK 规则执行）：
+在对应的历史交付提交上运行以下命令复现验证。Windows 使用 pwsh7，命令沿用当时工作区的 RTK 约定。
 
 ```powershell
 rtk proxy .\gradlew.bat --offline test :app:lintDebug :app:lintVitalRelease :glass:lintDebug :host-applemusic:lintDebug :app:assembleRelease

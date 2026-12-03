@@ -227,6 +227,7 @@ internal class TabletDualPaneGlassSession(
     // The glass capsule replaces both; the shared seam hook keeps them gone.
     override fun suppressNativeChromeSeams() {
         super.suppressNativeChromeSeams()
+        clearNativeBackground(miniRoot?.findViewById(resourceId(ChromeResource.MINI_PLAYER_CONTENT)))
         val root = hostRoot ?: return
         for (name in listOf(ChromeResource.NAV_TABS_TOP_SHADOW, ChromeResource.DIVIDER)) {
             val id = resourceId(name).takeIf { it != 0 } ?: continue

@@ -110,7 +110,7 @@ internal class HleMetadataRuntime(
     private val configuration: RegionMetadataConfiguration
         get() = configurationWatcher.current()
 
-    /** The three controls projected onto the request seams; re-derived on every access. */
+    /** The latest settings projected onto the request seams. */
     private val requestPlan: RegionTitleRequestPlan
         get() = configuration.plan
 
@@ -513,6 +513,11 @@ internal class HleMetadataRuntime(
             restoreOriginalMetadata = { configuration.isRestoreOriginalMetadataEnabled },
             initialProfileId = requestPlan.cacheNamespace,
             publishMetadataCache = { MetadataCachePublish.isActive(configuration) },
+            metadataActive = {
+                val active = appliedConfiguration?.plan?.featureActive == true
+                if (!active) observeConfigurationSeam()
+                active
+            },
             installation = installation,
             observeMetadataCacheClear = metadataCacheClearObserver::observe,
             observeMetadataConfiguration = ::observeConfigurationSeam,

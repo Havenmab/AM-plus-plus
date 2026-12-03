@@ -3997,6 +3997,11 @@
           "owner": "com.google.android.material.bottomsheet.BottomSheetBehavior",
           "name": "f",
           "type": "boolean"
+        },
+        "contentBackdropNode": {
+          "owner": "eightbitlab.com.blurview.BlurTarget",
+          "name": "a",
+          "type": "android.graphics.RenderNode"
         }
       }
     }

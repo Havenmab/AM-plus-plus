@@ -1,5 +1,6 @@
 package dev.amenhancer.module.hook
 
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
@@ -90,6 +91,15 @@ internal class FragmentTabletChromeBinding(
     }
 
     override fun view(region: TabletChromeRegion) = this.region(region)
+
+    override fun drawContentBackdrop(source: View, canvas: Canvas): Boolean {
+        val target = source as? ViewGroup ?: return false
+        // The native display list contains the BlurTarget's children only.
+        if (target.background != null || target.foreground != null) return false
+        val page = target.getChildAt(0) ?: return false
+        return contract.drawContentBackdrop(target, page, canvas)
+    }
+
     fun alphaWrite(view: View, value: Float): Float? =
         if (writing) null else alphas[view]?.write(value)
     fun replacesBlur(view: View): Boolean =

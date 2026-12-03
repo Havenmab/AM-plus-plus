@@ -7,9 +7,9 @@ import kotlin.math.roundToInt
  * Cell geometry for the glass tab bar. Coordinates are pixels.
  *
  * By default [contentWidths] is empty and every tab gets an equal share of the panel, which is
- * upstream's behaviour and what the phone bottom bar ([GlassNavigationStyle.Stacked]) keeps.
+ * the rule used for AM++’s detached-search width at the expanded endpoint.
  *
- * The tablet top bar ([GlassNavigationStyle.TabletLabels]) opts in by passing the measured
+ * A content-sized row can opt in by passing the measured
  * intrinsic content width of each tab. A cell is then its own content plus a fixed padding per
  * side ([textPadding], or the much smaller [iconPadding] for a tab flagged in [iconOnly]), so the
  * capsule wraps its content instead of always filling the anchor and an icon-only tab hugs its

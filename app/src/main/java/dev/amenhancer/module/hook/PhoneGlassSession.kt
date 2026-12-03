@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.Gravity
-import android.view.Menu
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -18,35 +17,36 @@ import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.ViewBackdrop
 import dev.amenhancer.glass.BottomScrim
 import dev.amenhancer.glass.GlassGeometry
+import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
-import dev.amenhancer.glass.GlassNavigation
 import dev.amenhancer.glass.GlassPolicy
 import dev.amenhancer.glass.GlassTab
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton
-import dev.amenhancer.glass.GlassCollapseShapes
+import dev.amenhancer.glass.PhoneGlassNavigation
 import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.config.TargetConfigClient
 import dev.amenhancer.module.model.FeatureHealth
 import dev.amenhancer.module.model.FeatureState
 import dev.amenhancer.module.model.ModuleSettings
+import io.github.neoruaa.glasmio.icons.SfSymbol
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -69,7 +69,8 @@ internal open class PhoneGlassSession(
     protected var navFrame: FrameLayout? = null
     private var navigation: View? = null
     private var source: ViewGroup? = null
-    private var backdrop: ViewBackdrop? = null
+    protected var backdrop: ViewBackdrop? = null
+        private set
     protected var navGlass: GlassHostView? = null
     protected var navScrim: GlassHostView? = null
     protected var miniGlass: GlassHostView? = null
@@ -94,6 +95,8 @@ internal open class PhoneGlassSession(
     private var menuKey: List<Any?> = emptyList()
     private val input = NativeButtonInput()
     private var slide = 0f
+    private var lastBackdropSlide = 0f
+    private var lastBackdropSheetTop: Int? = null
     private var returningToMini = false
     private var foregroundActive = true
     private var miniForegroundEnabled by mutableStateOf(false)
@@ -103,7 +106,6 @@ internal open class PhoneGlassSession(
     private var miniOffsetInSheet = 0
     private var navMarginPx = intArrayOf(0, 0)
     private var miniMarginPx = intArrayOf(0, 0)
-    private var slottedMiniContent: View? = null
     private var lastPeek = -1
     private val nativePeek = NativePeekHeight()
     private val overflowClips = dev.amenhancer.module.host.HostClippingLeases<ViewGroup> { view ->
@@ -134,9 +136,12 @@ internal open class PhoneGlassSession(
     private var hierarchyDirty = false
     protected var glassSettings = config.settings()
         private set
-    private var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
+    protected var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
+        private set
+    protected open val pageToolbarNeedsBackdrop: Boolean get() = false
+    protected open val pageToolbarMenuOpen: Boolean get() = false
     private val barCollapse = GlassBarCollapseController(activity, hostBinding,
-        inputActive = { activated && !closed && isCollapsed }, failure = ::scheduleFailure)
+        inputActive = { activated && !closed && isCollapsed && !pageToolbarMenuOpen }, failure = ::scheduleFailure)
     private val collapseSupported: Boolean get() = !geometry.sideBySide && hostBinding.supportsScrollCollapse
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
         scanNeeded = true; hierarchyDirty = true; hostBinding.invalidateViews()
@@ -150,7 +155,6 @@ internal open class PhoneGlassSession(
     // height consumer (frame, content padding, peek) agrees within a frame.
     protected var bottomGapDp = GlassPolicy.BOTTOM_DP
     private var navBlurDp = GlassPolicy.PANEL_BLUR_DP.toInt()
-    private var miniBackdropSize by mutableStateOf(IntSize.Zero)
     /** Capsule geometry shared by every occupied-height consumer; a diverging form overrides this. */
     protected open val geometry: GlassGeometry get() = GlassGeometry.Phone
 
@@ -297,7 +301,9 @@ internal open class PhoneGlassSession(
             retryPending = false
             barCollapse.configure(glassSettings, collapseSupported)
             val bg = ViewBackdrop(content, ::scheduleFailure,
-                sourceRenderer = { hostBinding.drawContentBackdrop(content, it) }).also { backdrop = it; it.start() }
+                sourceRenderer = { hostBinding.drawContentBackdrop(content, it) },
+                cacheBottomBand = !geometry.sideBySide,
+            ).also { backdrop = it; it.start() }
             refreshMenu()
             // Bottom fade: blurred, washed-out strip under the tabs, matching the
             // reference apps' gradient bar. Added first so the tabs stay on top.
@@ -308,17 +314,28 @@ internal open class PhoneGlassSession(
                 scrim.content { HostConfiguration { BottomScrim(bg) } }
                 attachNavigationScrim(frame, scrim)
             }
-            val glass = GlassHostView(moduleContext(), traceName = "AM++/nav").also { navGlass = it }
+            val glass = GlassHostView(moduleContext(), traceName = "AM++/nav", retainTouchStream = true)
+                .also { navGlass = it }
             glass.alpha = 0f
-            glass.content { HostConfiguration { GlassNavigation(tabs, selectedId, accent, foreground, bg, ::selectTab, panelBlur = navBlurDp.dp,
-                // A null progress keeps legacy and tablet navigation in its expanded layout.
-                collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
-                onExpandRequest = barCollapse::expand,
-                collapseReboundScale = barCollapse.appearance.collapseReboundScale,
-                expandReboundScale = barCollapse.appearance.expandReboundScale,
-                adaptiveForeground = adaptiveForeground) } }
+            glass.content {
+                HostConfiguration {
+                    val owner = LocalView.current
+                    val navigationBackdrop = remember(bg, owner) {
+                        if (geometry.sideBySide) bg
+                        else bg.forSlidingSurface(owner) { frame.translationY != 0f }
+                    }
+                    PhoneGlassNavigation(tabs, selectedId, accent, foreground, navigationBackdrop, ::selectTab,
+                        panelBlur = navBlurDp.dp, panelHeight = geometry.navHeightDp.dp,
+                        // A null progress keeps legacy and tablet navigation in its expanded layout.
+                        collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
+                        onExpandRequest = barCollapse::expand,
+                        collapseReboundScale = barCollapse.appearance.collapseReboundScale,
+                        expandReboundScale = barCollapse.appearance.expandReboundScale,
+                        adaptiveForeground = adaptiveForeground)
+                }
+            }
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
-            frame.addView(glass, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(GlassPolicy.NAV_HEIGHT_DP), Gravity.TOP).apply {
+            frame.addView(glass, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(geometry.navHeightDp), Gravity.TOP).apply {
                 leftMargin = navSlot[0]; rightMargin = navSlot[1]
             })
             observer = activity.window.decorView.viewTreeObserver.also {
@@ -349,15 +366,16 @@ internal open class PhoneGlassSession(
             glass.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             glass.content {
                 HostConfiguration {
+                    val owner = LocalView.current
+                    val miniBackdrop = remember(bg, owner) {
+                        if (geometry.sideBySide) bg else bg.forSlidingSurface(owner) { slide != 0f }
+                    }
                     val miniForegroundSink: ((Color?) -> Unit)? = if (miniForegroundEnabled) {
                         { color -> if (miniForegroundEnabled && miniGlass === glass) miniForeground?.apply(color) }
                     } else null
-                    val reserveBackdrop by remember { derivedStateOf { barCollapse.isRunning } }
-                    NativeLiquidButton(bg, input, glassExpansion, panelBlur = navBlurDp.dp,
-                        autoClip = geometry.sideBySide || (barCollapse.hasPresentation && glassExpansion == 0f),
+                    NativeLiquidButton(miniBackdrop, input, glassExpansion, panelBlur = navBlurDp.dp,
                         miniHeightDp = geometry.miniHeightDp,
-                        minLayerSize = if (reserveBackdrop && glassExpansion == 0f) miniBackdropSize else IntSize.Zero,
-                        capsuleShape = GlassCollapseShapes.capsule(barCollapse.hasPresentation),
+                        sampleForeground = !barCollapse.isRunning,
                         onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
                         miniContent?.let { v -> writeOwnedTransform(v, "scaleX", sx); writeOwnedTransform(v, "scaleY", sy); writeOwnedTransform(v, "translationX", x); writeOwnedTransform(v, "translationY", y) }
                     }
@@ -391,7 +409,7 @@ internal open class PhoneGlassSession(
         )
     }
 
-    private fun moduleContext(): Context {
+    protected fun moduleContext(): Context {
         // Package-name lookup is filtered inside the host process. The framework supplies
         // the installed module's ApplicationInfo, including its readable APK paths.
         val info = checkNotNull(ModernXposedRuntime.activeModule()).moduleApplicationInfo
@@ -431,7 +449,29 @@ internal open class PhoneGlassSession(
             tabs = items.map {
                 val icon = it.icon?.constantState?.newDrawable(activity.resources)?.mutate()?.apply { setTint(fg) }
                     ?: it.icon
-                GlassTab(it.itemId, it.title?.toString().orEmpty(), icon, it.isEnabled, isSearch = isSearchItem(it.itemId))
+                val resourceName = runCatching { activity.resources.getResourceEntryName(it.itemId) }.getOrNull()
+                val isSearch = resourceName?.contains("search", ignoreCase = true) == true
+                val (symbol, drawableName) = when (resourceName) {
+                    // The live Fragment menu uses the navigation model's IDs. Inflated menus
+                    // use separate action IDs for the same destinations.
+                    "top_level_home_page", "home_navigation", "action_listen_now", "action_listen_now_deprecated" ->
+                        SfSymbol.HouseFilled to "tabbar_home"
+                    "top_level_new_page", "new_navigation", "action_browse", "action_browse_deprecated" ->
+                        SfSymbol.SafariFilled to "ic_uitabbar_browse"
+                    "top_level_radio_page", "radio_navigation", "action_multiply_radio", "action_multiply_radio_deprecated" ->
+                        SfSymbol.RadioWaves to "ic_uitabbar_radio"
+                    "top_level_library_page", "library_navigation", "action_library", "action_library_deprecated" ->
+                        SfSymbol.MusicNoteSquareStackFilled to "ic_uitabbar_library"
+                    else -> if (isSearch) SfSymbol.Search to "ic_uitabbar_search" else null to null
+                }
+                val vector = drawableName?.let { name ->
+                    val id = activity.resources.getIdentifier(name, "drawable", activity.packageName)
+                    if (id != 0) runCatching {
+                        ImageVector.vectorResource(activity.theme, activity.resources, id)
+                    }.getOrNull() else null
+                }
+                GlassTab(it.itemId, it.title?.toString().orEmpty(), icon, it.isEnabled,
+                    isSearch = isSearch, symbol = symbol, symbolVector = vector)
             }
             foreground = Color(fg)
             accent = Color(hostAccent)
@@ -441,16 +481,6 @@ internal open class PhoneGlassSession(
             selectedId = selected
         }
     }
-
-    /**
-     * The legacy host exposes only a [Menu] and its item IDs, so the search destination is
-     * identified from the item's own resource entry name. Unreadable or unmatched names
-     * report false on purpose: the scroll collapse then keeps every tab inside one capsule
-     * instead of detaching a control that cannot be proven to be search.
-     */
-    private fun isSearchItem(itemId: Int): Boolean =
-        runCatching { activity.resources.getResourceEntryName(itemId).contains("search", ignoreCase = true) }
-            .getOrDefault(false)
 
     /** Shared animation read by Compose, the native mini, content padding and peek. */
     protected fun collapseProgress(): Float = barCollapse.progress
@@ -520,7 +550,7 @@ internal open class PhoneGlassSession(
                 // Keep the initial capture for activation, but stop recording while
                 // the menu has not produced a visible glass surface yet.
                 backdrop?.setCaptureEnabled(
-                    backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
+                    pageToolbarNeedsBackdrop || backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
                         backdropConsumerVisible(miniGlass),
                 )
             }
@@ -560,7 +590,7 @@ internal open class PhoneGlassSession(
         // The dual-pane boundary sync yields geometry ownership once activation completes.
         onGlassOwnership(hostRoot)
         config.reportHealth(FeatureHealth(ModuleConstants.FEATURE_PHONE_LIQUID_GLASS, FeatureState.ACTIVE,
-            "AndroidLiquidGlass 已挂载：实时背景、底栏透镜及迷你播放器；真机视觉验收另行记录", targetBuild(activity).displayName))
+            "Glasmio 已挂载，覆盖底栏与迷你播放器", targetBuild(activity).displayName))
     }
 
     private fun prepareMini() {
@@ -598,7 +628,7 @@ internal open class PhoneGlassSession(
     protected fun miniDropPx(): Float = barCollapse.miniDropPx(dp(geometry.miniHeightDp).toFloat())
 
     private fun updateGeometry() {
-        val height = dp(GlassPolicy.NAV_HEIGHT_DP + bottomGapDp) + bottomInset
+        val height = geometry.navFrameHeightPx(density, bottomGapDp) + bottomInset
         navFrame?.let { frame ->
             // A generic copy constructor drops the host ConstraintLayout's bottom anchor.
             if (frame.layoutParams.height != height) frame.layoutParams = frame.layoutParams.apply { this.height = height }
@@ -606,12 +636,6 @@ internal open class PhoneGlassSession(
             // resync every surface whenever a resolved slot edge changes.
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
             val expandedMiniSlot = capsuleMarginsPx(frame.width, mini = true)
-            // Mini margins never become negative: the parent's width bounds even its rebound.
-            // Reserve only during animation and recompute after width/configuration changes.
-            val expandedMiniWidth = frame.width - expandedMiniSlot[0] - expandedMiniSlot[1]
-            miniBackdropSize = if (barCollapse.hasPresentation && expandedMiniWidth > 0) {
-                IntSize(frame.width, dp(geometry.miniHeightDp))
-            } else IntSize.Zero
             val miniSlot = barCollapse.miniMargins(expandedMiniSlot, hasDetachedSearch,
                 hostConfiguration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
             fun applySlot(view: View?, slot: IntArray) {
@@ -635,20 +659,14 @@ internal open class PhoneGlassSession(
                     } else surface.layoutParams = params
                 }
             }
-            val slotsChanged = !navSlot.contentEquals(navMarginPx) || !miniSlot.contentEquals(miniMarginPx)
-            if (slotsChanged) {
+            if (!navSlot.contentEquals(navMarginPx)) {
                 navMarginPx = navSlot
-                miniMarginPx = miniSlot
                 applySlot(navGlass, navSlot)
-                applySlot(miniGlass, miniSlot)
             }
-            // A new mini_player can arrive without a frame-width change. Its native
-            // content must still occupy the cached slot, without resetting the
-            // animated miniGlass margins on every transition frame.
-            if (slotsChanged || slottedMiniContent !== miniContent) {
-                applySlot(miniContent, miniSlot)
-                slottedMiniContent = miniContent
-            }
+            miniMarginPx = miniSlot
+            // The sheet-hosted glass gets its bounds from updateTransition().
+            if (miniGlass?.parent === miniRoot) applySlot(miniGlass, miniSlot)
+            applySlot(miniContent, miniSlot)
         }
         val peek = peekHeight()
         if (lastPeek != peek) {
@@ -780,6 +798,7 @@ internal open class PhoneGlassSession(
         navFrame?.let { if (it.outlineProvider != null) it.outlineProvider = null }
         miniRoot?.background = null
         val progress = slide.coerceIn(0f, 1f)
+        val previousNavOffset = navFrame?.translationY
         driveNavFrameExit(progress)
         fun blend(start: Float, end: Float): Float {
             val t = ((progress - start) / (end - start)).coerceIn(0f, 1f)
@@ -795,6 +814,7 @@ internal open class PhoneGlassSession(
             if (!hideTransparentMiniGlass) {
                 val sheet = glass.parent as? FrameLayout
                 if (sheet != null && sheet !== miniRoot) {
+                    val collapsedHeight = dp(geometry.miniHeightDp)
                     if (miniVisible && progress == 0f) {
                         val miniPosition = IntArray(2).also { miniRoot?.getLocationInWindow(it) }
                         val sheetPosition = IntArray(2).also(sheet::getLocationInWindow)
@@ -812,7 +832,6 @@ internal open class PhoneGlassSession(
                     val right = (miniMarginPx[1] * (1f - materialProgress) + sideInset).roundToInt()
                     // The native position already includes miniDropPx; do not apply it twice.
                     val top = (miniOffsetInSheet * (1f - materialProgress)).roundToInt()
-                    val collapsedHeight = dp(geometry.miniHeightDp)
                     val height = (collapsedHeight + (sheet.height - collapsedHeight) * progress).roundToInt().coerceAtLeast(collapsedHeight)
                     val params = glass.layoutParams as FrameLayout.LayoutParams
                     if (params.height != height || params.topMargin != top || params.leftMargin != left || params.rightMargin != right) {
@@ -829,7 +848,8 @@ internal open class PhoneGlassSession(
                 glass.visibility = visibility
             }
         }
-        find(ChromeResource.PLAYER_SHEET_CONTAINER)?.let { v ->
+        val nativeSheet = find(ChromeResource.PLAYER_SHEET_CONTAINER)
+        nativeSheet?.let { v ->
             val original = save(v)
             val desired = if (progress == 0f) null else original.outlineProvider
             if (v.outlineProvider !== desired) v.outlineProvider = desired
@@ -853,11 +873,28 @@ internal open class PhoneGlassSession(
             ((revivedMiniGlass && miniAlpha > 0f) ||
                 backdropConsumerVisible(navGlass) || backdropConsumerVisible(navScrim) ||
                 backdropConsumerVisible(miniGlass))
+        val sheetTop = nativeSheet?.top
+        val sheetMoved = lastBackdropSheetTop != sheetTop
+        val firstReturningFrame = !glassConsumersVisible || revivedMiniGlass
+        val settledReturn = lastBackdropSlide > 0f && progress == 0f
         glassConsumersVisible = consumerVisible
         // On the way back, capture the source while native player content still
         // covers the screen. The mini glass stays GONE until the original 60% boundary.
         val prewarmCapture = !consumerVisible && returningToMini && progress in 0.6f..0.85f
-        val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture) == true
+        val captureResumed = backdrop?.setCaptureEnabled(consumerVisible || prewarmCapture || pageToolbarNeedsBackdrop) == true
+        val positionsChanged = lastBackdropSlide != progress || sheetMoved ||
+            navFrame?.translationY != previousNavOffset
+        lastBackdropSlide = progress
+        lastBackdropSheetTop = sheetTop
+        if (!geometry.sideBySide && consumerVisible && (positionsChanged || firstReturningFrame)) {
+            // A native sheet move can leave either Compose material holding an offscreen sample.
+            val capture = backdrop
+            if (returningToMini && (firstReturningFrame || settledReturn) && canRefreshBackdrop()) {
+                if (capture?.refreshFromSource() == false) return true
+            } else {
+                capture?.invalidateConsumers()
+            }
+        }
         return revivedMiniGlass || (consumerVisible && captureResumed)
     }
 
@@ -932,13 +969,18 @@ internal open class PhoneGlassSession(
     /** Observes one root event; the host still owns dispatch and every native mini control. */
     open fun observeContentTouch(event: MotionEvent): Boolean? {
         barCollapse.observeTouch(event) {
-            GlassBarTouchRegions.mini(event, barCollapse.progress, miniRoot, miniContent, miniGlass) ||
+            pageToolbarTouchOrigin(event) ||
+                GlassBarTouchRegions.mini(event, barCollapse.progress, miniRoot, miniContent, miniGlass) ||
                 GlassBarTouchRegions.navigation(event, navGlass, barCollapse.progress, density,
                     hostConfiguration.layoutDirection == View.LAYOUT_DIRECTION_RTL, tabs.size,
                     hasDetachedSearch, barCollapse.appearance)
         }
         return null
     }
+
+    protected open fun pageToolbarTouchOrigin(event: MotionEvent): Boolean = false
+
+    protected fun resetPageCollapseInput() = barCollapse.resetInput()
 
     override fun observeTouch(event: MotionEvent) {
         if (!activated) return

@@ -172,6 +172,7 @@ internal class AppleDataBindingMetadataHooks(
     private val runtime: AppleMusicProviderRuntime,
     private val host: AppleDataBindingMetadataHost,
     private val refreshQueue: AppleInAppMetadataRefreshQueue? = null,
+    private val metadataActive: () -> Boolean,
 ) {
     private companion object {
         const val MAX_GENERIC_RECYCLER_MEDIA_IDS = 512
@@ -312,6 +313,7 @@ internal class AppleDataBindingMetadataHooks(
                 register(mediaId, binding)
             })
             runtime.hookRegistrar.installHook(executeMethod, after = { chain, _ ->
+                if (!metadataActive()) return@installHook
                 val binding = chain.thisObject ?: return@installHook
                 val mediaId = bindingMediaIds[binding] ?: return@installHook
                 val root = bindingRootViews[binding]?.get() ?: return@installHook
@@ -405,7 +407,9 @@ internal class AppleDataBindingMetadataHooks(
                         return@installHook
                     }
                     registerGenericRecyclerBinding(capture, root)
+                    if (!metadataActive()) return@installHook
                     val visibleWork = visibleWork@{
+                        if (!metadataActive()) return@visibleWork
                         val visible = isRootVisible(root)
                         val mediaIds = recyclerRootMediaIds[root].orEmpty()
                         if (!shouldScheduleVisibleRecyclerMetadata(
@@ -514,7 +518,7 @@ internal class AppleDataBindingMetadataHooks(
         bindingMediaIds[binding] = mediaId
         bindingRefs.add(mediaId, binding)
         val root = bindingRootViews[binding]?.get()
-        if (root != null && isRootVisible(root)) {
+        if (root != null && metadataActive() && isRootVisible(root)) {
             postVisibleResolution(binding, mediaId, originalResolutionMode)
         }
         if (BuildConfig.DEBUG) {
@@ -580,10 +584,10 @@ internal class AppleDataBindingMetadataHooks(
     }
 
     fun recordCurrentRecyclerMediaId(mediaId: String): Boolean {
-        val normalized = mediaId.trim()
-        if (normalized.isEmpty() || !normalized.all(Char::isDigit)) return false
         val capture = activeRecyclerBindCaptures.current ?: return false
         if (!capture.captureMetadata) return false
+        val normalized = mediaId.trim()
+        if (normalized.isEmpty() || !normalized.all(Char::isDigit)) return false
         capture.mediaIds.add(normalized)
         return true
     }
@@ -889,6 +893,7 @@ internal class AppleDataBindingMetadataHooks(
         mediaId: String,
         originalResolutionMode: InAppOriginalResolutionMode = host.originalResolutionMode(binding),
     ) {
+        if (!metadataActive()) return
         val root = bindingRootViews[binding]?.get() ?: return
         val pending = PendingVisibleDataBindingResolution(
             mediaId = mediaId,
@@ -966,6 +971,7 @@ internal class AppleDataBindingMetadataHooks(
         mediaId: String,
         originalResolutionMode: InAppOriginalResolutionMode,
     ) {
+        if (!metadataActive()) return
         host.enrichEntitiesForResolution(listOf(mediaId))
         host.markMetadataVisible(listOf(mediaId))
         host.effectiveAlias(mediaId)?.let { refreshDataBindings(mediaId, it) }

@@ -78,20 +78,9 @@ internal class FragmentPhoneChromeBinding(
     override fun dimension(role: ChromeResource): Int = resourceId(role).takeIf { it != 0 }
         ?.let(activity.resources::getDimensionPixelSize) ?: 0
     override fun drawContentBackdrop(source: View, canvas: android.graphics.Canvas): Boolean {
-        if (closed || android.os.Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated) return false
-        val field = contract.contentBackdropNode ?: return false
+        if (closed) return false
         val target = source.parent as? ViewGroup ?: return false
-        // The host records this sole child during its normal draw, before RenderThread
-        // consumes either reference. Reuse the live node without owning or discarding it.
-        if (!source.isShown || target.javaClass != field.declaringClass || target.childCount != 1 || target.getChildAt(0) !== source ||
-            source.left != 0 || source.top != 0 || !source.matrix.isIdentity || source.alpha != 1f || source.z != 0f ||
-            target.width != source.width || target.height != source.height || target.alpha != 1f ||
-            target.scrollX != 0 || target.scrollY != 0 || target.paddingLeft != 0 || target.paddingTop != 0 ||
-            target.paddingRight != 0 || target.paddingBottom != 0) return false
-        val node = field.get(target) as? android.graphics.RenderNode ?: return false
-        if (!node.hasDisplayList() || node.width != source.width || node.height != source.height) return false
-        canvas.drawRenderNode(node)
-        return true
+        return contract.drawContentBackdrop(target, source, canvas)
     }
     override fun invalidateViews() { views.clear() }
     override fun playerBehavior(preferPlayerRuntime: Boolean): Any? = contract.playerOf.invoke(owner)?.let(contract.playerBehavior::get)

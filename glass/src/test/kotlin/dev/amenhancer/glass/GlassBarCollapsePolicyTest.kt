@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class GlassBarCollapsePolicyTest {
     // A 360dp screen with 16dp side margins, which is the phone form this policy was measured
@@ -547,16 +548,40 @@ class GlassBarCollapsePolicyTest {
     }
 
     @Test fun occupiedHeightCollapsesToTheRow() {
-        // 1x density keeps the arithmetic readable: expanded the stack is 56 + 8 + 43 = 107.
-        assertEquals(123, GlassPolicy.occupiedHeight(1f, 0, true, 16, GlassGeometry.Phone, 0f))
+        // 1x density keeps the arithmetic readable: expanded the stack is 62 + 8 + 43 = 113.
+        assertEquals(129, GlassPolicy.occupiedHeight(1f, 0, true, 16, GlassGeometry.Phone, 0f))
         // Collapsed the mini shares the row, so only the row and the gap remain. The row is the
         // controls' own height (43), so the collapsed bar's bottom edge is on the expanded one's.
         assertEquals(59, GlassPolicy.occupiedHeight(1f, 0, true, 16, GlassGeometry.Phone, 1f))
         // Without a mini the stack is the capsule alone.
-        assertEquals(72, GlassPolicy.occupiedHeight(1f, 0, false, 16, GlassGeometry.Phone, 0f))
+        assertEquals(78, GlassPolicy.occupiedHeight(1f, 0, false, 16, GlassGeometry.Phone, 0f))
         assertEquals(59, GlassPolicy.occupiedHeight(1f, 0, false, 16, GlassGeometry.Phone, 1f))
         // The inset is always additive and density always scales the stack.
         assertEquals(79, GlassPolicy.occupiedHeight(1f, 20, true, 16, GlassGeometry.Phone, 1f))
         assertEquals(118, GlassPolicy.occupiedHeight(2f, 0, true, 16, GlassGeometry.Phone, 1f))
+    }
+
+    @Test fun collapsedButtonsMatchTheNativeMiniAtFractionalDensity() {
+        val density = 2.625f
+        val rowHeight = (62 * density).roundToInt()
+        val miniHeight = (43 * density).roundToInt().toFloat()
+        val expanded = GlassBarCollapseLayout.controls(
+            rowWidth * density, rowHeight.toFloat(), density, tabsCount = 5, progress = 0f,
+        )
+        assertEquals(rowHeight.toFloat(), expanded.height, 0f)
+        assertEquals(0f, expanded.top, 0f)
+        val collapsed = GlassBarCollapseLayout.controls(
+            rowWidth * density, rowHeight.toFloat(), density, tabsCount = 5, progress = 1f,
+        )
+        assertEquals(miniHeight, collapsed.capsuleWidth, 0f)
+        assertEquals(miniHeight, collapsed.searchWidth, 0f)
+        assertEquals(miniHeight, collapsed.height, 0f)
+        assertEquals(rowHeight.toFloat(), collapsed.top + collapsed.height, 0f)
+
+        val frameHeight = ((62 + 16) * density).roundToInt()
+        val expandedPeek = GlassPolicy.occupiedHeight(density, 0, true, 16, GlassGeometry.Phone, 0f)
+        assertEquals(frameHeight + miniHeight + (8 * density).roundToInt(), expandedPeek.toFloat(), 0f)
+        val collapsedPeek = GlassPolicy.occupiedHeight(density, 0, true, 16, GlassGeometry.Phone, 1f)
+        assertEquals(frameHeight - collapsed.top, collapsedPeek.toFloat(), 0f)
     }
 }

@@ -2,6 +2,7 @@ package dev.amenhancer.glass
 
 import android.content.Context
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
@@ -27,10 +28,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import dev.amenhancer.backdrop.traceBackdrop
 
 /** Owns only module AndroidX objects. Never reads the host application's AndroidX owners. */
-class GlassHostView(context: Context, bleedDp: Int = 32, traceName: String? = null) : FrameLayout(context) {
+class GlassHostView(
+    context: Context,
+    bleedDp: Int = 32,
+    traceName: String? = null,
+    private val retainTouchStream: Boolean = false,
+) : FrameLayout(context) {
     private val measureTrace = traceName?.let { "$it/measure" }
     private val layoutTrace = traceName?.let { "$it/layout" }
     private val drawTrace = traceName?.let { "$it/recordView" }
@@ -83,6 +88,16 @@ class GlassHostView(context: Context, bleedDp: Int = 32, traceName: String? = nu
     }
 
     override fun dispatchDraw(canvas: Canvas) = traceBackdrop(drawTrace) { super.dispatchDraw(canvas) }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        // Glasmio tracks its press and drag without consuming pointer movement. Keep an
+        // accepted navigation stream with that control when the host sheet starts intercepting.
+        if (retainTouchStream && handled && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        return handled
+    }
 
     private fun bindOwners() {
         setViewTreeLifecycleOwner(owner)

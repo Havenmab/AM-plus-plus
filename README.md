@@ -63,6 +63,7 @@
 | 自定义歌词 | 关闭 | 导入、编辑 TTML 歌词，支持在线获取。 |
 | 自动实时补全 | 开启 | 启用自定义歌词后，为缺词、非逐字或缺翻译的歌曲自动查找歌词。 |
 | 歌词字体 | 关闭 | 导入 TTF/OTF 字体，随时恢复原字体。 |
+| 歌词效果（换行弹簧位移） | 关闭 | 把宿主歌词换行改为逐行弹簧 + 50ms 阶梯；需同时开启「歌词效果优化」，仅 7.0.3-1626。 |
 | 液态玻璃底栏 | 关闭 | 为导航栏和迷你播放器加入液态玻璃效果（Android 13+）。 |
 | ios底栏动画 | 开启 | 手机端随启用ios同款底栏动画，实时生效。 |
 
@@ -211,7 +212,8 @@ scripts/                  开发辅助脚本
 本项目以 [GNU General Public License v3.0](LICENSE) 开源。第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 - [AMLyricBlur](https://github.com/a23bc/amlyricblur)：歌词模糊。
-- [AndroidLiquidGlass / Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)：液态玻璃效果与交互。
+- [Glasmio](https://github.com/NEORUAA/Glasmio)：液态玻璃材质与背景采样。
+- [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)：导航栏布局与拖动交互的原始实现。
 
 ## Star History
 

@@ -354,9 +354,8 @@
 - [ ] 长列表非末尾的留白更新可合并至停稳，到末尾/短内容/未知边界/新目标/几何与前台变化立即同步；导航和mini局部测量不传播整页布局或抑制原生输入。
 - [ ] 原生导航触摸隔离、mini原生输入、搜索身份及共享几何的当前形态前提已核对。
 - [ ] 收缩与sheet校准、导航切页/配置/关闭恢复的边界正确；新leading/高度变化已单独分析。
-- [ ] 可见标签仍由 `BasicText` 绘制，并由 `onTextLayout` 按 tab ID 保存最近一次原始约束与 `TextLayoutResult`；表随菜单、样式、配置、字体 resolver、密度或方向变化重建，容量限于当前菜单。
-- [ ] 隐藏折射标签仅在文字、样式、字体状态（无 stale）及原始约束匹配时复用可见结果；不匹配或隐藏层先测量时由 `BasicText` 独立测量回退。`refractionContent` 默认仍使用原 `content`，仅 `GlassNavigation` 收缩路径传入替代文字绘制；可见与折射内容的图标、绘制/着色、触摸、图层及原单行省略号、基线、命中、选中和无障碍语义分别保留，原生列表与宿主契约边界不变，未承诺固定命中率或统一减半。
-- [ ] 折射文字复用命中时已按结果尺寸测量、放置真实绘制节点并保留基线；未命中时只放置原 `BasicText`，不依赖空 placement 或未放置子树绘制。人工检查各选中标签、切页、展开/收缩及配置变化后的文字、着色与折射源完整性。
+- [ ] 核对 Glasmio 导航的文字、图标、语义与宿主菜单。检查快速切页、折叠过渡和配置变化后的选中项、前景色以及折射内容。
+- [ ] 按当前密度与布局方向核对两侧控件和 mini 的 43 dp 高度、共用底边、回弹幅度以及触摸区域。收缩后分别验证小胶囊展开、右侧搜索和 mini 的原生播放操作。
 - [ ] 若改输入/动画/材质或同步上游，已登记第5节通用维护结论；性能说法有目标设备证据。
 
 <a id="startup-page-prewarm-checks"></a>
@@ -472,7 +471,7 @@
 | CJK辉光 | 独立 `cjk` 配置/作用域、原生时序与共享高亮一致性 | [CJK](host-adaptation-guide.md#cjk-animation)；矩阵结果链接 |
 | 歌词效果优化 | 共用配置键与重启门禁；替换和声修复、逐行双声部对齐、CJK末词补偿与英语拆词资格使用现有 `lyricRepairs`，保留各项完整诊断并按 parser 与已声明可选项汇总整体状态；英语对象、跨行扫光与活动行高亮各按独立契约安装、报告和验收 | [替换和声](host-adaptation-guide.md#simplified-replacement-backgrounds) / [逐行双声部](host-adaptation-guide.md#line-lyric-agent-alignment) / [CJK末词与英语拆词](host-adaptation-guide.md#cjk-animation) / [跨行](host-adaptation-guide.md#lyric-wrap-sweep) / [活动行](host-adaptation-guide.md#lyric-background-highlight)；矩阵结果链接 |
 | 玻璃输入/动画 | 单一owner、起点归属、方向/边界、共享几何、原生触摸及展开恢复 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；矩阵结果链接 |
-| 玻璃材质/上游 | 默认门禁、前缀/承载复用、帧阶段、隐藏资源与当前窗口失效 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；来源pin与人工结果 |
+| 玻璃材质/上游 | Glasmio 版本、背景与折射采样、帧阶段、隐藏图层与窗口变化 | [规则](host-adaptation-guide.md#glass-collapse-rendering)；人工验收结果 |
 | 预热 | 隐藏事务/同步副作用归属、有界任务与日志阶段，不改导航状态 | [规则](host-adaptation-guide.md#startup-page-prewarm)；矩阵结果链接 |
 | 平板布局/视频 | CSS策略、原生角色/模式、QUEUE渐变、首帧失效、尺寸写入者与恢复 | [规则](host-adaptation-guide.md#tablet-layout)；矩阵结果链接 |
 | 设置/数据/SDK | 最新草稿保存、返回/失败/取消、LLM 思考格式及有效参数、普通设置 schema 升级与资产兼容、插件设置子页/close、注册记录/公共协议 | [规则](host-adaptation-guide.md#settings-data-plugins)；矩阵结果链接 |

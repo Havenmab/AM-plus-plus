@@ -29,7 +29,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.ViewBackdrop
+import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.glass.GlassHostView
 import dev.amenhancer.glass.NativeButtonInput
 import dev.amenhancer.glass.NativeLiquidButton
@@ -98,6 +98,7 @@ internal class FragmentGlassSession(
                         runCatching { acceptNavigation(surface.navigation.select(id)); navSnapshot.selectedId }
                             .getOrElse { fail(it); null }
                     }, { geometryReady = it }, { revision -> gate.drawn(revision) },
+                    hostContext = activity,
                     onDrawer = { runCatching { surface.navigation.openDrawer() }.onFailure(::fail) },
                     panelHeightPx = navigationHeightPx)
             }
@@ -219,7 +220,7 @@ internal class FragmentGlassSession(
                         miniDrawn = backdrop.ready
                     }) {
                         NativeLiquidButton(backdrop, miniInput, miniExpansion, panelBlur = blurDp.dp,
-                            autoClip = true, miniHeightDp = miniHeightDp) { sx, sy, x, y ->
+                            miniHeightDp = miniHeightDp) { sx, sy, x, y ->
                             if (!closed && state.expansion <= .01f && miniIdentity === mini)
                                 transformOwner?.apply(sx, sy, x, y)
                             else transformOwner?.close()

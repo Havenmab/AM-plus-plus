@@ -1,5 +1,10 @@
 package dev.amenhancer.module.hook
 
+import android.graphics.Canvas
+import android.graphics.RenderNode
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
 import org.json.JSONObject
 
 /** The complete native chrome inventory is resolved before any callback is registered. */
@@ -60,6 +65,22 @@ internal class FragmentChromeContract(loader: ClassLoader, val names: JSONObject
     val accountReady = members.method("accountReady")
     val miniVisible = members.method("miniVisible")
     val resources = names.getJSONObject("resources")
+
+    fun drawContentBackdrop(target: ViewGroup, page: View, canvas: Canvas): Boolean {
+        if (Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated) return false
+        val field = contentBackdropNode ?: return false
+        // The host updates this node during its normal draw. The glass recording only
+        // references it, so both consumers use the same display list on RenderThread.
+        if (!page.isShown || target.javaClass != field.declaringClass || target.childCount != 1 || target.getChildAt(0) !== page ||
+            page.left != 0 || page.top != 0 || !page.matrix.isIdentity || page.alpha != 1f || page.z != 0f ||
+            target.width != page.width || target.height != page.height || target.alpha != 1f ||
+            target.scrollX != 0 || target.scrollY != 0 || target.paddingLeft != 0 || target.paddingTop != 0 ||
+            target.paddingRight != 0 || target.paddingBottom != 0) return false
+        val node = field.get(target) as? RenderNode ?: return false
+        if (!node.hasDisplayList() || node.width != page.width || node.height != page.height) return false
+        canvas.drawRenderNode(node)
+        return true
+    }
 
     init {
         // Descriptors must also fit the role's caller, not merely exist somewhere in the APK.

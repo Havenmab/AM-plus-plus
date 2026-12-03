@@ -1,7 +1,6 @@
 package dev.amenhancer.glass
 
 import dev.amenhancer.module.model.EnhancementDefaults
-import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import kotlin.math.roundToInt
 
 /** Host layout form carrying the verified liquid-glass seams. Both forms share one build whitelist. */
@@ -32,7 +31,8 @@ data class GlassGeometry(
 
 /** Android-free invariants used by both the host bridge and regression tests. */
 object GlassPolicy {
-    val NAV_HEIGHT_DP = NavigationBarSurfaceHeight.value.roundToInt()
+    /** Expanded host row shared by the glass layout and the native player peek. */
+    const val NAV_HEIGHT_DP = 62
     /** Custom-content tablet surface height relative to the native top tab anchor. */
     const val TABLET_NAV_HEIGHT_FRACTION = 0.92f
     /**

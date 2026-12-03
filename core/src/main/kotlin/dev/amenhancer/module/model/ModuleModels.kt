@@ -63,7 +63,7 @@ data class ModuleSettings(
     /** Enables native pronunciation requests and matching at host startup. */
     val lyricsPronunciationEnabled: Boolean = true,
     /** Opt-in corrections for wrapped sweeps and main lyric highlighting; applied at host startup. */
-    val lyricEffectsOptimizationEnabled: Boolean = true,
+    val lyricEffectsOptimizationEnabled: Boolean = false,
     /**
      * 「换行弹簧位移」: take over the lyric block's line-change displacement with AMLL's spring.
      *

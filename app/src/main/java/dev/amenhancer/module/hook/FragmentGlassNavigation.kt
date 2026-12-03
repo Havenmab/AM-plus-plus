@@ -301,7 +301,7 @@ internal fun FragmentTabletNavigation(
     drawerDescription: String,
     onDrawer: (() -> Unit)?,
     hostContext: Context,
-    adaptiveForeground: Boolean = true,
+    adaptiveForeground: Boolean = false,
 ) {
     if (tabs.size < 2 || tabs.none { it.id == selectedId } || tabs.map { it.id }.distinct().size != tabs.size) return
     val search = tabs.last().takeIf { it.isSearch && tabs.count(GlassTab::isSearch) == 1 }

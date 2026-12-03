@@ -82,7 +82,8 @@ internal class FragmentTabletGlassSession(
     private var miniContent: View? = null
     private var miniForeground: GlassMiniForeground? = null
     private var miniForegroundEnabled by mutableStateOf(false)
-    private var adaptiveForeground by mutableStateOf(config.settings().glassAdaptiveForegroundEnabled)
+    /** The adaptive colour scheme is gone: glass text keeps the colour the module picks. */
+    private var adaptiveForeground by mutableStateOf(false)
     private var configuration by mutableStateOf(Configuration(root.resources.configuration))
     private var blurDp = -1
     private var bottomGapDp = dev.amenhancer.module.model.EnhancementDefaults.GLASS_BOTTOM_DP
@@ -150,7 +151,6 @@ internal class FragmentTabletGlassSession(
                 nextSettingsCheck = now + 500
                 val settings = config.settings()
                 glassEnabled = settings.phoneLiquidGlassEnabled
-                adaptiveForeground = settings.glassAdaptiveForegroundEnabled
                 bottomGapDp = dev.amenhancer.module.model.ModuleSettings.normalizePhoneLiquidGlassBottomGapDp(
                     settings.phoneLiquidGlassBottomGapDp)
                 if (blurDp >= 0 && blurDp != settings.phoneLiquidGlassPanelBlurDp) refreshSettings()

@@ -38,6 +38,7 @@ object ModuleSettingsSchema {
         KEY_LYRICS_LINE_SPACING,
         // The fork's own percent scales had no upstream counterpart; the typography offsets own
         // lyric sizing now, so an upgrading store keeps neither key.
+        KEY_GLASS_ADAPTIVE_FOREGROUND,
         KEY_LYRICS_FONT_SCALE_PERCENT,
         KEY_LYRICS_LINE_SPACING_SCALE_PERCENT,
     )
@@ -68,10 +69,6 @@ object ModuleSettingsSchema {
             phoneLiquidGlassEnabled = values.boolean(
                 KEY_PHONE_LIQUID_GLASS,
                 default = false,
-            ),
-            glassAdaptiveForegroundEnabled = values.boolean(
-                KEY_GLASS_ADAPTIVE_FOREGROUND,
-                default = true,
             ),
             phoneLiquidGlassBottomGapDp = values.number(KEY_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP)
                 ?.coerceIn(
@@ -264,7 +261,6 @@ object ModuleSettingsSchema {
             KEY_DUAL_PANE_HIDE_STATUS_BAR to settings.dualPaneHideStatusBarEnabled,
             KEY_DISABLE_EDITORIAL_VIDEO_ON_TABLET to settings.disableEditorialVideoOnTablet,
             KEY_PHONE_LIQUID_GLASS to settings.phoneLiquidGlassEnabled,
-            KEY_GLASS_ADAPTIVE_FOREGROUND to settings.glassAdaptiveForegroundEnabled,
             KEY_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP to
                 ModuleSettings.normalizePhoneLiquidGlassBottomGapDp(
                     settings.phoneLiquidGlassBottomGapDp,
@@ -733,7 +729,6 @@ object ModuleSettingsSchema {
         KEY_DUAL_PANE_HIDE_STATUS_BAR,
         KEY_DISABLE_EDITORIAL_VIDEO_ON_TABLET,
         KEY_PHONE_LIQUID_GLASS,
-        KEY_GLASS_ADAPTIVE_FOREGROUND,
         KEY_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP,
         KEY_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
         KEY_PHONE_LIQUID_GLASS_COLLAPSE,

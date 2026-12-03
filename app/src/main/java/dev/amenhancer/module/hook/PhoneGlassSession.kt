@@ -136,7 +136,8 @@ internal open class PhoneGlassSession(
     private var hierarchyDirty = false
     protected var glassSettings = config.settings()
         private set
-    protected var adaptiveForeground by mutableStateOf(glassSettings.glassAdaptiveForegroundEnabled)
+    /** The adaptive colour scheme is gone: glass text keeps the colour the module picks. */
+    protected var adaptiveForeground by mutableStateOf(false)
         private set
     protected open val pageToolbarNeedsBackdrop: Boolean get() = false
     protected open val pageToolbarMenuOpen: Boolean get() = false
@@ -505,7 +506,6 @@ internal open class PhoneGlassSession(
             if (now >= nextSettingsCheck) {
                 nextSettingsCheck = now + 500
                 glassSettings = config.settings()
-                adaptiveForeground = glassSettings.glassAdaptiveForegroundEnabled
                 if (!sessionEligible()) {
                     activity.window.decorView.post { close() }
                     return true
@@ -1000,7 +1000,6 @@ internal open class PhoneGlassSession(
         foregroundActive = active
         if (active) {
             glassSettings = config.settings()
-            adaptiveForeground = glassSettings.glassAdaptiveForegroundEnabled
             nextSettingsCheck = android.os.SystemClock.uptimeMillis() + 500L
             contentInset = null
             hierarchyDirty = true

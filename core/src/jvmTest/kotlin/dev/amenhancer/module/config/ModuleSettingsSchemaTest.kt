@@ -4,6 +4,8 @@ import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.model.CustomLyricsManifest
 import dev.amenhancer.module.model.LlmLyricsThinkingEffort
 import dev.amenhancer.module.model.LlmLyricsThinkingFormat
+import dev.amenhancer.module.model.LyricsInlinePronunciationAlignment
+import dev.amenhancer.module.model.LyricsTypographyOverrides
 import dev.amenhancer.module.model.ModuleSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -437,79 +439,48 @@ class ModuleSettingsSchemaTest {
     }
 
     @Test
-    fun `lyrics typography defaults to the shipped smaller percentages`() {
+    fun `lyrics typography offsets default to apple music own rendering`() {
         val defaults = ModuleSettingsSchema.decode(emptyMap<String, Any?>())
-        assertEquals(ModuleSettings.DEFAULT_LYRICS_FONT_SCALE_PERCENT, defaults.lyricsFontScalePercent)
+        assertEquals(false, defaults.lyricsLightweightMode)
+        assertEquals(0, defaults.lyricsTypography.textSizeOffsetSp)
+        assertEquals(0, defaults.lyricsTypography.lineSpacingOffsetDp)
+        assertEquals(0, defaults.lyricsTypography.fontWeight)
         assertEquals(
-            ModuleSettings.DEFAULT_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            defaults.lyricsLineSpacingScalePercent,
-        )
-        assertEquals(85, ModuleSettings().lyricsFontScalePercent)
-        assertEquals(80, ModuleSettings().lyricsLineSpacingScalePercent)
-        // 100 is still Apple Music's own typography and the neutral anchor of the policy.
-        assertEquals(ModuleSettings.DEFAULT_LYRICS_TYPOGRAPHY_PERCENT, 100)
-    }
-
-    @Test
-    fun `lyrics typography is clamped to the supported ranges`() {
-        assertEquals(
-            ModuleSettings.MAX_LYRICS_FONT_SCALE_PERCENT,
-            ModuleSettingsSchema.decode(
-                mapOf("lyrics_font_scale_percent" to 999),
-            ).lyricsFontScalePercent,
-        )
-        assertEquals(
-            ModuleSettings.MIN_LYRICS_FONT_SCALE_PERCENT,
-            ModuleSettingsSchema.decode(
-                mapOf("lyrics_font_scale_percent" to 1),
-            ).lyricsFontScalePercent,
-        )
-        assertEquals(
-            ModuleSettings.MAX_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            ModuleSettingsSchema.decode(
-                mapOf("lyrics_line_spacing_scale_percent" to 999),
-            ).lyricsLineSpacingScalePercent,
-        )
-        assertEquals(
-            ModuleSettings.MIN_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            ModuleSettingsSchema.decode(
-                mapOf("lyrics_line_spacing_scale_percent" to 0),
-            ).lyricsLineSpacingScalePercent,
-        )
-        // Malformed values fall back to the shipped default instead of throwing.
-        assertEquals(
-            ModuleSettings.DEFAULT_LYRICS_FONT_SCALE_PERCENT,
-            ModuleSettingsSchema.decode(
-                mapOf("lyrics_font_scale_percent" to "big"),
-            ).lyricsFontScalePercent,
+            LyricsInlinePronunciationAlignment.CENTERED,
+            defaults.lyricsTypography.inlinePronunciationAlignment,
         )
     }
 
     @Test
-    fun `lyrics typography round trips through the schema`() {
+    fun `lyrics typography offsets round trip and clamp`() {
         val settings = ModuleSettings(
-            lyricsFontScalePercent = 85,
-            lyricsLineSpacingScalePercent = 120,
+            lyricsLightweightMode = true,
+            lyricsTypography = LyricsTypographyOverrides(
+                textSizeOffsetSp = 6,
+                lineSpacingOffsetDp = -4,
+                fontWeight = 600,
+                inlinePronunciationAlignment = LyricsInlinePronunciationAlignment.ALIGNED,
+            ),
         )
         val values = ModuleSettingsSchema.encodeOrdinarySettings(settings)
-        assertEquals(85, values["lyrics_font_scale_percent"])
-        assertEquals(120, values["lyrics_line_spacing_scale_percent"])
+        assertEquals(true, values["lyrics_lightweight_mode"])
+        assertEquals(6, values["lyrics_typography_text_size_offset_sp"])
+        assertEquals(-4, values["lyrics_typography_line_spacing_offset_dp"])
+        assertEquals(600, values["lyrics_typography_font_weight"])
+        assertEquals("aligned", values["lyrics_typography_inline_pronunciation_alignment"])
         val decoded = ModuleSettingsSchema.decode(values)
-        assertEquals(85, decoded.lyricsFontScalePercent)
-        assertEquals(120, decoded.lyricsLineSpacingScalePercent)
-
-        // Out-of-range stored values are clamped on the way out as well.
-        val clamped = ModuleSettingsSchema.encodeOrdinarySettings(
-            ModuleSettings(lyricsFontScalePercent = 400, lyricsLineSpacingScalePercent = 1),
-        )
-        assertEquals(
-            ModuleSettings.MAX_LYRICS_FONT_SCALE_PERCENT,
-            clamped["lyrics_font_scale_percent"],
-        )
-        assertEquals(
-            ModuleSettings.MIN_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            clamped["lyrics_line_spacing_scale_percent"],
-        )
+        assertEquals(settings.lyricsTypography, decoded.lyricsTypography)
+        assertEquals(true, decoded.lyricsLightweightMode)
+        val clamped = ModuleSettingsSchema.decode(
+            mapOf(
+                "lyrics_typography_text_size_offset_sp" to 999,
+                "lyrics_typography_line_spacing_offset_dp" to "wide",
+                "lyrics_typography_font_weight" to -5,
+            ),
+        ).lyricsTypography
+        assertEquals(LyricsTypographyOverrides.TEXT_SIZE_OFFSET_RANGE.last, clamped.textSizeOffsetSp)
+        assertEquals(0, clamped.lineSpacingOffsetDp)
+        assertEquals(0, clamped.fontWeight)
     }
 
     @Test

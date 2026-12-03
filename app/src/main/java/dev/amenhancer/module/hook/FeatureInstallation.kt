@@ -226,8 +226,6 @@ internal class FeatureInstallResult private constructor(
 
 private fun productionFeatureInstallationModule(
     lyricsTypefaceSession: LyricsTypefaceResourceBinding,
-    // Created once with the lazy module: the single typography session for this process.
-    lyricsTypographySession: LyricsTypographyResourceBinding = AppleMusicHostFactory.newTypographyResources(),
 ): FeatureInstallationModule {
     // The same session is used by resource callbacks registered before
     // Application.onCreate and by lifecycle hooks installed afterwards.
@@ -269,7 +267,6 @@ private fun productionFeatureInstallationModule(
             // regular post-Application features.
             FeatureInstallationPlan(feature = AppleMusicDpiOverrideFeature()),
         ),
-        registerIndependentResources = lyricsTypographySession::registerResources,
         installLayoutInflationHooks = AppleMusicHostFactory::installLayoutCallbacks,
         reportHealth = { context, health -> context.config.reportHealth(health) },
         reportError = ModernXposedRuntime::log,

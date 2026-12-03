@@ -5,6 +5,8 @@ import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.model.CustomLyricsManifest
 import dev.amenhancer.module.model.CustomLyricsSources
 import dev.amenhancer.module.model.LyricsFontManifest
+import dev.amenhancer.module.model.LyricsInlinePronunciationAlignment
+import dev.amenhancer.module.model.LyricsTypographyOverrides
 import dev.amenhancer.module.model.LlmLyricsThinkingEffort
 import dev.amenhancer.module.model.LlmLyricsThinkingFormat
 import dev.amenhancer.module.model.ModuleSettings
@@ -24,6 +26,20 @@ object ModuleSettingsSchema {
         KEY_TITLE_CORRECTION_ENABLED,
         // Retired: v1.6.9 folds it into KEY_AUTOMATIC_LYRICS_SOURCE_ORDER.
         KEY_AUTOMATIC_LYRICS_PREFER_NATIVE,
+        // Retired upstream: the per-role lyric sizes and the single line-spacing value, replaced
+        // by the typography offsets below. A store that still carries them drops them on the next
+        // write instead of resurrecting the old rows.
+        KEY_LYRICS_MAIN_SIZE,
+        KEY_LYRICS_BACKGROUND_SIZE,
+        KEY_LYRICS_TRANSLATION_SIZE,
+        KEY_LYRICS_PRONUNCIATION_SIZE,
+        KEY_LYRICS_BACKGROUND_TRANSLATION_SIZE,
+        KEY_LYRICS_BACKGROUND_PRONUNCIATION_SIZE,
+        KEY_LYRICS_LINE_SPACING,
+        // The fork's own percent scales had no upstream counterpart; the typography offsets own
+        // lyric sizing now, so an upgrading store keeps neither key.
+        KEY_LYRICS_FONT_SCALE_PERCENT,
+        KEY_LYRICS_LINE_SPACING_SCALE_PERCENT,
     )
 
     fun decode(values: Map<String, *>): ModuleSettings = decode(values, values.customLyricsManifest())
@@ -130,17 +146,8 @@ object ModuleSettingsSchema {
                     ModuleSettings.MIN_LYRIC_BLUR_RADIUS_OFFSET_PX,
                     ModuleSettings.MAX_LYRIC_BLUR_RADIUS_OFFSET_PX,
                 ) ?: 0,
-            lyricsFontScalePercent = values.number(KEY_LYRICS_FONT_SCALE_PERCENT)
-                ?.coerceIn(
-                    ModuleSettings.MIN_LYRICS_FONT_SCALE_PERCENT,
-                    ModuleSettings.MAX_LYRICS_FONT_SCALE_PERCENT,
-                ) ?: ModuleSettings.DEFAULT_LYRICS_FONT_SCALE_PERCENT,
-            lyricsLineSpacingScalePercent = values.number(
-                KEY_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            )?.coerceIn(
-                ModuleSettings.MIN_LYRICS_LINE_SPACING_SCALE_PERCENT,
-                ModuleSettings.MAX_LYRICS_LINE_SPACING_SCALE_PERCENT,
-            ) ?: ModuleSettings.DEFAULT_LYRICS_LINE_SPACING_SCALE_PERCENT,
+            lyricsLightweightMode = values.boolean(KEY_LYRICS_LIGHTWEIGHT_MODE, default = false),
+            lyricsTypography = values.lyricsTypography(),
             appleMusicDpiOverrideDpi = ModuleSettings.normalizeAppleMusicDpi(
                 values.number(KEY_APPLE_MUSIC_DPI_OVERRIDE_DPI) ?: ModuleSettings.FOLLOW_SYSTEM_APPLE_MUSIC_DPI,
             ),
@@ -296,15 +303,18 @@ object ModuleSettingsSchema {
                 ModuleSettings.MIN_LYRIC_BLUR_RADIUS_OFFSET_PX,
                 ModuleSettings.MAX_LYRIC_BLUR_RADIUS_OFFSET_PX,
             ),
-            KEY_LYRICS_FONT_SCALE_PERCENT to settings.lyricsFontScalePercent.coerceIn(
-                ModuleSettings.MIN_LYRICS_FONT_SCALE_PERCENT,
-                ModuleSettings.MAX_LYRICS_FONT_SCALE_PERCENT,
+            KEY_LYRICS_LIGHTWEIGHT_MODE to settings.lyricsLightweightMode,
+            KEY_LYRICS_TEXT_SIZE_OFFSET to settings.lyricsTypography.textSizeOffsetSp.coerceIn(
+                LyricsTypographyOverrides.TEXT_SIZE_OFFSET_RANGE,
             ),
-            KEY_LYRICS_LINE_SPACING_SCALE_PERCENT to
-                settings.lyricsLineSpacingScalePercent.coerceIn(
-                    ModuleSettings.MIN_LYRICS_LINE_SPACING_SCALE_PERCENT,
-                    ModuleSettings.MAX_LYRICS_LINE_SPACING_SCALE_PERCENT,
-                ),
+            KEY_LYRICS_LINE_SPACING_OFFSET to settings.lyricsTypography.lineSpacingOffsetDp.coerceIn(
+                LyricsTypographyOverrides.LINE_SPACING_OFFSET_RANGE,
+            ),
+            KEY_LYRICS_FONT_WEIGHT to settings.lyricsTypography.fontWeight.coerceIn(
+                LyricsTypographyOverrides.FONT_WEIGHT_RANGE,
+            ),
+            KEY_LYRICS_INLINE_PRONUNCIATION_ALIGNMENT to
+                settings.lyricsTypography.inlinePronunciationAlignment.storageValue,
             KEY_APPLE_MUSIC_DPI_OVERRIDE_DPI to ModuleSettings.normalizeAppleMusicDpi(
                 settings.appleMusicDpiOverrideDpi,
             ),
@@ -704,6 +714,18 @@ object ModuleSettingsSchema {
 
     private fun Map<String, *>.number(key: String): Int? = (this[key] as? Number)?.toInt()
 
+    private fun Map<String, *>.lyricsTypography(): LyricsTypographyOverrides = LyricsTypographyOverrides(
+        textSizeOffsetSp = number(KEY_LYRICS_TEXT_SIZE_OFFSET)
+            ?.coerceIn(LyricsTypographyOverrides.TEXT_SIZE_OFFSET_RANGE) ?: 0,
+        lineSpacingOffsetDp = number(KEY_LYRICS_LINE_SPACING_OFFSET)
+            ?.coerceIn(LyricsTypographyOverrides.LINE_SPACING_OFFSET_RANGE) ?: 0,
+        fontWeight = number(KEY_LYRICS_FONT_WEIGHT)
+            ?.coerceIn(LyricsTypographyOverrides.FONT_WEIGHT_RANGE) ?: 0,
+        inlinePronunciationAlignment = LyricsInlinePronunciationAlignment.decode(
+            string(KEY_LYRICS_INLINE_PRONUNCIATION_ALIGNMENT),
+        ),
+    )
+
     private fun Map<String, *>.hasSettingValue(): Boolean = settingKeys.any(::containsKey)
 
     private val settingKeys = setOf(
@@ -729,8 +751,11 @@ object ModuleSettingsSchema {
         KEY_FORCE_CELLULAR_DATA_ENTRY,
         KEY_STARTUP_PAGE_PREWARM,
         KEY_LYRIC_BLUR_RADIUS_OFFSET,
-        KEY_LYRICS_FONT_SCALE_PERCENT,
-        KEY_LYRICS_LINE_SPACING_SCALE_PERCENT,
+        KEY_LYRICS_LIGHTWEIGHT_MODE,
+        KEY_LYRICS_TEXT_SIZE_OFFSET,
+        KEY_LYRICS_LINE_SPACING_OFFSET,
+        KEY_LYRICS_FONT_WEIGHT,
+        KEY_LYRICS_INLINE_PRONUNCIATION_ALIGNMENT,
         KEY_APPLE_MUSIC_DPI_OVERRIDE_DPI,
         KEY_REGION_SELECTION,
         KEY_OVERRIDE_ACCOUNT_LANGUAGE,
@@ -823,6 +848,21 @@ object ModuleSettingsSchema {
     private const val KEY_NAVIGATION_COMPENSATION = "navigation_compensation_enabled"
     private const val KEY_FORCE_CELLULAR_DATA_ENTRY = "force_cellular_data_entry_enabled"
     private const val KEY_LYRIC_BLUR_RADIUS_OFFSET = "lyric_blur_radius_offset_px"
+    private const val KEY_LYRICS_LIGHTWEIGHT_MODE = "lyrics_lightweight_mode"
+    private const val KEY_LYRICS_TEXT_SIZE_OFFSET = "lyrics_typography_text_size_offset_sp"
+    private const val KEY_LYRICS_LINE_SPACING_OFFSET = "lyrics_typography_line_spacing_offset_dp"
+    private const val KEY_LYRICS_FONT_WEIGHT = "lyrics_typography_font_weight"
+    private const val KEY_LYRICS_INLINE_PRONUNCIATION_ALIGNMENT =
+        "lyrics_typography_inline_pronunciation_alignment"
+    /** Retired upstream: per-role sizes and the single line-spacing value the offsets replaced. */
+    private const val KEY_LYRICS_MAIN_SIZE = "lyrics_typography_main_size_sp"
+    private const val KEY_LYRICS_BACKGROUND_SIZE = "lyrics_typography_background_size_sp"
+    private const val KEY_LYRICS_TRANSLATION_SIZE = "lyrics_typography_translation_size_sp"
+    private const val KEY_LYRICS_PRONUNCIATION_SIZE = "lyrics_typography_pronunciation_size_sp"
+    private const val KEY_LYRICS_BACKGROUND_TRANSLATION_SIZE = "lyrics_typography_background_translation_size_sp"
+    private const val KEY_LYRICS_BACKGROUND_PRONUNCIATION_SIZE = "lyrics_typography_background_pronunciation_size_sp"
+    private const val KEY_LYRICS_LINE_SPACING = "lyrics_typography_line_spacing_dp"
+    /** Retired by this branch: the fork's percent scales, replaced by the typography offsets. */
     private const val KEY_LYRICS_FONT_SCALE_PERCENT = "lyrics_font_scale_percent"
     private const val KEY_LYRICS_LINE_SPACING_SCALE_PERCENT = "lyrics_line_spacing_scale_percent"
     private const val KEY_APPLE_MUSIC_DPI_OVERRIDE_DPI = "apple_music_dpi_override_dpi"

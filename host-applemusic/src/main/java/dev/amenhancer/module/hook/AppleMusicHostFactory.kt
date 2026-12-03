@@ -60,7 +60,6 @@ object AppleMusicHostFactory {
     fun installChromeHooks(loader: ClassLoader, build: TargetBuild, observer: ChromeHookObserver): HostSubscription =
         LegacyChromeHookInstaller.install(loader, build, observer)
     fun newTypefaceResources(): LyricsTypefaceResourceBinding = LyricsTypefaceSession()
-    fun newTypographyResources(): LyricsTypographyResourceBinding = LyricsTypographySession()
     fun registerDualPaneResources() {
         DualPaneResourceHook.install()
         FragmentDualPaneResources.install()

@@ -549,7 +549,7 @@ private fun EmbeddedSettingsHost.EmbeddedSettingsHome(
         settings.cjkKaraokeAnimationEnabled,
         settings.lyricEffectsOptimizationEnabled,
         settings.lyricLineSpringEnabled,
-        settings.lyricsPronunciationEnabled && nativeBridge.supportsLyricsPronunciation(activity),
+        settings.lyricsPronunciationEnabled,
         hasLyricsComponent && settings.lyricsLightweightMode,
         usesLegacyLyrics && settings.cjkKaraokeAnimationEnabled,
         usesLegacyLyrics && settings.lyricEffectsOptimizationEnabled,
@@ -612,12 +612,6 @@ private fun EmbeddedSettingsHost.EmbeddedSettingsCategory(
     when (page) {
         EmbeddedSettingsPage.LYRICS_EFFECTS -> {
             EmbeddedSettingsGroup {
-                if (nativeBridge.supportsLyricsPronunciation(activity)) {
-                    Setting(ModuleText.LYRICS_PRONUNCIATION, ModuleText.LYRICS_PRONUNCIATION_SUMMARY,
-                        settings.lyricsPronunciationEnabled, EmbeddedSvgIcon.Translation) { value ->
-                        onEdit { it.copy(lyricsPronunciationEnabled = value) }
-                    }
-                }
                 Setting(ModuleText.BIDIRECTIONAL_LYRIC_BLUR, ModuleText.BIDIRECTIONAL_LYRIC_BLUR_SUMMARY,
                     settings.futureBlurEnabled, EmbeddedSvgIcon.LyricsBlur) { value -> onEdit { it.copy(futureBlurEnabled = value) } }
                 Setting(ModuleText.CJK_KARAOKE_ANIMATION, ModuleText.CJK_KARAOKE_ANIMATION_SUMMARY,

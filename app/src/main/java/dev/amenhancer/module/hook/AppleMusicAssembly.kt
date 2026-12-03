@@ -60,8 +60,6 @@ internal fun assembleAppleMusicTarget(
         lyricsTypefaceSession = lyricsTypefaceSession,
         currentSong = currentSong,
         autoLyricsRuntime = automatic,
-        timingObservations = timingObservations,
-        nativeLyricOverlay = nativeLyricOverlay,
         onOpenLyricsMenu = { activity ->
             val playback = automatic?.playback
             if (playback != null) {

@@ -113,7 +113,7 @@ internal class AppleMusicCustomLyricsTarget(
             timingObservations.record(
                 pointer = pointer,
                 metadata = TtmlTimingPolicy.metadataOf(ttml),
-                nativeTtml = ttml,
+                rawTtml = ttml,
             )
         }
         val parserResult = installParserRepair()
@@ -368,7 +368,7 @@ internal class AppleMusicCustomLyricsTarget(
                 },
                 isAllowed = { appleMusicId ->
                     config.settings().let { it.customLyricsEnabled && it.automaticLyricsEnabled } &&
-                        !runtime.playback.isSuppressed(appleMusicId) &&
+                        runtime.playback?.isSuppressed(appleMusicId) != true &&
                         (playback?.manualEntry(appleMusicId)?.enabled != true) &&
                         (!session.isMapped(appleMusicId)) &&
                         playback?.preferredSource(appleMusicId) == null
@@ -573,7 +573,7 @@ internal class AppleMusicCustomLyricsTarget(
                         val metadata = TtmlTimingPolicy.metadataOf(ttml)
                         val appleMusicId = pointer?.let(parser::adamIdOf)
                         timingObservations.record(pointer, metadata, appleMusicId.takeUnless { moduleParse },
-                            nativeTtml = ttml.takeIf {
+                            rawTtml = ttml.takeIf {
                                 !moduleParse &&
                                     (lyricsDocumentSink != null || autoLyricsRuntime?.llm != null || playback != null)
                             })

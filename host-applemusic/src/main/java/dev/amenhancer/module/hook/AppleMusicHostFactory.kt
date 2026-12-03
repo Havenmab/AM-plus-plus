@@ -256,7 +256,7 @@ object AppleMusicHostFactory {
             ),
             catalogLanguage = AppleMusicCatalogLanguageTarget(
                 symbols = resolver,
-                rawTargetLanguage = settings.titleCorrectionMode.catalogLanguage.orEmpty(),
+                rawTargetLanguage = settings.regionSelection.catalogLanguage.orEmpty(),
             ),
             hleMetadata = HleMetadataTarget {
                 val activeModule = ModernXposedRuntime.activeModule()
@@ -268,7 +268,14 @@ object AppleMusicHostFactory {
                         module = activeModule,
                         application = application,
                         classLoader = classLoader,
-                        mode = settings.titleCorrectionMode,
+                        region = settings.regionSelection,
+                        overrideAccountLanguage = settings.overrideAccountLanguage,
+                        restoreCjkOriginalMetadata = settings.restoreCjkOriginalMetadata,
+                        localizedMetadataCache = settings.localizedMetadataCache,
+                        // Live reads: the settings page can clear the index or flip a
+                        // metadata control at any time, so nothing is snapshotted here.
+                        metadataCacheClearSignal = { config.metadataCacheClearGeneration() },
+                        metadataConfiguration = { config.metadataConfiguration() },
                     ).install()
                 }.getOrElse { error ->
                     ModernXposedRuntime.log("HLE metadata runtime install failed", error)

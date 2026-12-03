@@ -610,43 +610,6 @@ private fun EmbeddedSettingsHost.EmbeddedSettingsCategory(
     onOpenAnimationSettings: () -> Unit,
 ) {
     when (page) {
-        EmbeddedSettingsPage.LYRICS_EFFECTS -> {
-            EmbeddedSettingsGroup {
-                Setting(ModuleText.BIDIRECTIONAL_LYRIC_BLUR, ModuleText.BIDIRECTIONAL_LYRIC_BLUR_SUMMARY,
-                    settings.futureBlurEnabled, EmbeddedSvgIcon.LyricsBlur) { value -> onEdit { it.copy(futureBlurEnabled = value) } }
-                Setting(ModuleText.CJK_KARAOKE_ANIMATION, ModuleText.CJK_KARAOKE_ANIMATION_SUMMARY,
-                    settings.cjkKaraokeAnimationEnabled, EmbeddedSvgIcon.Karaoke) { value -> onEdit { it.copy(cjkKaraokeAnimationEnabled = value) } }
-                Setting(ModuleText.LYRIC_EFFECTS_OPTIMIZATION, ModuleText.LYRIC_EFFECTS_OPTIMIZATION_SUMMARY,
-                    settings.lyricEffectsOptimizationEnabled, EmbeddedSvgIcon.LyricEffects) { value -> onEdit { it.copy(lyricEffectsOptimizationEnabled = value) } }
-                // 「换行弹簧位移」 is the only line-change switch: the tempo is AMLL's, so there is
-                // nothing else to configure beside it.
-                Setting(ModuleText.LYRIC_LINE_SPRING, ModuleText.LYRIC_LINE_SPRING_SUMMARY,
-                    settings.lyricLineSpringEnabled, EmbeddedSvgIcon.LyricEffects) { value ->
-                    onEdit { it.copy(lyricLineSpringEnabled = value) }
-                }
-                EmbeddedSettingRange(
-                    title = localizedText(ModuleText.LYRIC_BLUR_OFFSET),
-                    value = settings.lyricBlurRadiusOffsetPx,
-                    range = ModuleSettings.MIN_LYRIC_BLUR_RADIUS_OFFSET_PX..ModuleSettings.MAX_LYRIC_BLUR_RADIUS_OFFSET_PX,
-                    unit = " px",
-                ) { value -> onEdit { it.copy(lyricBlurRadiusOffsetPx = value) } }
-            }
-            val font = remember(revision) { runCatching { controller.currentSettings().fontManifest }.getOrDefault(settings.fontManifest) }
-            EmbeddedSettingsSection(
-                localizedText(ModuleText.LYRICS_FONT),
-                localizedText(if (font.enabled) ModuleText.LYRICS_FONT_ENABLED_SUMMARY else ModuleText.LYRICS_FONT_IMPORT_SUMMARY),
-            )
-            EmbeddedSettingsGroup {
-                EmbeddedSettingLink(localizedText(ModuleText.CHOOSE_FONT),
-                    if (font.enabled) font.displayName else localizedText(ModuleText.ORIGINAL_FONT), EmbeddedSvgIcon.Document) {
-                    launchSafPicker(activity, EmbeddedSafOperation.Font, "*/*", EMBEDDED_FONT_MIME_TYPES)
-                }
-                EmbeddedSettingLink(localizedText(ModuleText.RESTORE_FONT), icon = EmbeddedSvgIcon.RestoreDefault,
-                    enabled = font.enabled) {
-                    runAsync(activity, controller::clearFont)
-                }
-            }
-        }
         EmbeddedSettingsPage.LYRICS_EFFECTS ->
             EmbeddedLyricsEffectsPage(activity, settings, revision, onEdit)
         EmbeddedSettingsPage.INTERFACE -> {

@@ -161,6 +161,14 @@ internal fun EmbeddedSettingsHost.EmbeddedLyricsEffectsPage(
                 icon = EmbeddedSvgIcon.LyricEffects,
                 onCheckedChange = { value -> onEdit { it.copy(lyricEffectsOptimizationEnabled = value) } },
             )
+            // Fork-only, gated by 歌词效果优化: the spring owns the line-change displacement.
+            EmbeddedSettingSwitch(
+                title = localizedText(ModuleText.LYRIC_LINE_SPRING),
+                summary = localizedText(ModuleText.LYRIC_LINE_SPRING_SUMMARY),
+                checked = settings.lyricLineSpringEnabled,
+                icon = EmbeddedSvgIcon.LyricEffects,
+                onCheckedChange = { value -> onEdit { it.copy(lyricLineSpringEnabled = value) } },
+            )
         } else {
             EmbeddedSettingSwitch(
                 title = localizedText(ModuleText.LYRICS_LIGHTWEIGHT_MODE),

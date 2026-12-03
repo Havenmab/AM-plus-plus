@@ -1058,10 +1058,16 @@ internal class AppleMusicLyricsComponentTarget(
 private class AppleMusicLyricsTypefaceTheme(
     private val session: LyricsTypefaceSession,
 ) : LyricInkTheme by DefaultLyricInkTheme {
+    /**
+     * The imported lyrics font wins when the user configured one; otherwise the rows take Apple
+     * Music's own SF Pro from the host's resources, and only a host that exposes no face leaves
+     * the component on the platform default.
+     */
     override fun typeface(
         context: Context,
         sizeSp: Float,
         weight: Int,
         exactWeight: Boolean,
     ): Typeface? = session.typeface(weight)
+        ?: HostLyricFont.typeface(context, weight, exactWeight)
 }

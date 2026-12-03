@@ -1,7 +1,9 @@
 package dev.amenhancer.module.hook
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Trace
 import dev.amenhancer.module.config.TargetConfigClient
 import dev.amenhancer.module.lyrics.AmllTtmlFormatConverter
 import dev.amenhancer.module.lyrics.AppleTransliterationLaneSanitizer
@@ -16,31 +18,38 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+/** Delivers the selected text directly and observes native installs for the fallback source. */
+internal interface LyricsDocumentSink {
+    fun onInstalled(fragment: Any, currentSongId: Long?, pointer: Any?, finalTtml: String?)
+    fun holdNative(fragment: Any, currentSongId: Long)
+    fun supportsDirect(): Boolean
+    fun offerDirect(fragment: Any, currentSongId: Long, document: OpaqueTtmlParser.Document?, onFallback: () -> Unit): Boolean
+    fun hasDirect(fragment: Any, currentSongId: Long): Boolean
+}
+
 /** Owns the native parser seam and submits prepared lyrics through the host result contract. */
 internal class AppleMusicCustomLyricsTarget(
     private val config: TargetConfigClient,
     private val symbols: TargetSymbolResolver,
     private val currentSong: CurrentSongIdentityCache,
     private val autoLyricsRuntime: AutoLyricsRuntime? = null,
-    /**
-     * Shared capture of the displayed Apple documents. The same instance is
-     * read by the online search chain (to refuse replacing a timed document)
-     * and by the translation enricher, so it must be the one the parse seam
-     * below records into. The result pipeline itself is not triggered from it.
-     */
-    private val timingObservations: TtmlTimingObservationRegistry = TtmlTimingObservationRegistry(),
-    /**
-     * Shared native lane target. It owns Apple model hooks; this target only
-     * forwards custom document and presentation events that it observes.
-     */
-    private val nativeLyricDelivery: NativeLyricsTarget? = null,
+    private val legacyLyrics: Boolean,
     private val installMenu: ((HookRegistrationScope) -> TargetCapabilityInstall)? = null,
+    private val lyricsDocumentSink: LyricsDocumentSink? = null,
+    private val installDirectEntry: ((HookRegistrationScope, (Any) -> Boolean, (() -> Unit) -> Unit) -> TargetCapabilityInstall)? = null,
 ) : CustomLyricsTarget {
     private var installedResult: TargetCapabilityInstall? = null
     private val registration = HookRegistrationScope()
     private var installedParserResult: TargetCapabilityInstall? = null
     private val parserRegistration = HookRegistrationScope()
+    private var installedLyricsDataResult: TargetCapabilityInstall? = null
+    private val lyricsDataRegistration = HookRegistrationScope()
+    private val timingObservations = TtmlTimingObservationRegistry()
     @Volatile private var parserObserver: ((String, Any?) -> Unit)? = null
+    @Volatile private var directReadiness: ((Any) -> Boolean)? = null
+
+    internal fun isDirectLyricsReady(item: Any): Boolean =
+        registration.isActive && directReadiness?.invoke(item) == true
 
     /** Native input repair is independent of enabling user-managed lyric replacement. */
     @Synchronized fun installParserRepair(): TargetCapabilityInstall {
@@ -55,7 +64,7 @@ internal class AppleMusicCustomLyricsTarget(
                     val ttml = param.args.getOrNull(0) as? String ?: return
                     runCatching {
                         // Custom lyrics may still need this hook for observation while repair is off.
-                        if (!config.settings().lyricEffectsOptimizationEnabled ||
+                        if (!legacyLyrics || !config.settings().lyricEffectsOptimizationEnabled ||
                             !isSimplifiedLyricsLocale(Locale.getDefault())
                         ) return@runCatching
                         val repaired = AmllTtmlFormatConverter.repairSimplifiedReplacementBackgrounds(ttml)
@@ -86,6 +95,84 @@ internal class AppleMusicCustomLyricsTarget(
         return result
     }
 
+    /**
+     * Delivers native documents without enabling the custom-lyrics runtime. This
+     * path owns no menu, ViewModel submission, source lookup or availability
+     * changes; the full installer remains responsible when custom lyrics are on.
+     */
+    @Synchronized fun installLyricsData(): TargetCapabilityInstall {
+        val sink = lyricsDocumentSink
+            ?: return TargetCapabilityInstall.Unsupported("No lyrics document consumer is active")
+        installedLyricsDataResult?.let { return it }
+
+        val installResolution = symbols.resolve(AppleMusicSymbols.LyricsInstallMethod)
+        val installMethod = installResolution.valueOrNull()
+            ?: return TargetCapabilityInstall.Degraded(installResolution.summary)
+        val seam = CurrentItemIdentitySeam(symbols)
+        seam.resolve(installMethod)?.let { return TargetCapabilityInstall.Degraded(it) }
+
+        parserObserver = { ttml, pointer ->
+            timingObservations.record(
+                pointer = pointer,
+                metadata = TtmlTimingPolicy.metadataOf(ttml),
+                nativeTtml = ttml,
+            )
+        }
+        val parserResult = installParserRepair()
+        if (parserResult !is TargetCapabilityInstall.Active) {
+            parserObserver = null
+            return parserResult
+        }
+
+        val result = runCatching {
+            installMethod.isAccessible = true
+            check(ModernXposedRuntime.hookMethod(installMethod, object : ModernMethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!registration.isActive) beginNativeInstallTrace(param)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    endNativeInstallTrace(param)
+                    if (param.throwable != null || !lyricsDataRegistration.isActive || registration.isActive ||
+                        Looper.myLooper() != Looper.getMainLooper()
+                    ) return
+                    val fragment = param.thisObject ?: return
+                    val pointer = param.args.getOrNull(0)
+                    deliverNativeLyrics(fragment, pointer, seam, sink)
+                }
+            }, lyricsDataRegistration)) { "Native lyric installation hook unavailable" }
+            lyricsDataRegistration.activate()
+            TargetCapabilityInstall.Active("Native lyric document observation installed")
+        }.getOrElse { error ->
+            lyricsDataRegistration.close()
+            parserObserver = null
+            TargetCapabilityInstall.Degraded("Native lyric document observation unavailable: ${error.message}")
+        }
+        if (result is TargetCapabilityInstall.Active) {
+            lyricsDataRegistration.onClose { parserObserver = null }
+            installedLyricsDataResult = result
+        }
+        return result
+    }
+
+    private fun deliverNativeLyrics(
+        fragment: Any,
+        pointer: Any?,
+        seam: CurrentItemIdentitySeam,
+        sink: LyricsDocumentSink,
+    ) {
+        val current = currentSong.current()
+        val published = current?.details?.appleMusicId
+        val fragmentId = seam.currentItemCanonicalIdOf(fragment, current)
+        // A recently seen old fragment can still receive a late native install.
+        if (fragmentId != null && published != null && fragmentId != published &&
+            currentSong.canRebind(fragmentId, published)
+        ) return
+        val currentSongId = fragmentId ?: published
+        val ttml = pointer?.let(timingObservations::nativeTtmlOf)
+        sink.onInstalled(fragment, currentSongId, pointer, ttml)
+    }
+
     @Synchronized override fun install(): TargetCapabilityInstall {
         installedResult?.let { return it }
         return try {
@@ -99,7 +186,21 @@ internal class AppleMusicCustomLyricsTarget(
     }
     private fun hook(method: java.lang.reflect.Executable, callback: ModernMethodHook): Boolean =
         ModernXposedRuntime.hookMethod(method,callback,registration)
+
+    private fun beginNativeInstallTrace(param: ModernMethodHook.MethodHookParam) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !Trace.isEnabled()) return
+        param.extras[NATIVE_INSTALL_TRACE] = true
+        Trace.beginSection("AM++/lyrics/native-install")
+    }
+
+    private fun endNativeInstallTrace(param: ModernMethodHook.MethodHookParam) {
+        if (param.extras[NATIVE_INSTALL_TRACE] == true) Trace.endSection()
+    }
+
     private fun installOnce(): TargetCapabilityInstall {
+        if (!legacyLyrics && lyricsDocumentSink?.supportsDirect() != true) {
+            return TargetCapabilityInstall.Unsupported("Custom lyrics require direct component delivery")
+        }
         val installMethodResolution = symbols.resolve(AppleMusicSymbols.LyricsInstallMethod)
         val installMethod = installMethodResolution.valueOrNull()
             ?: return TargetCapabilityInstall.Degraded(installMethodResolution.summary)
@@ -134,6 +235,7 @@ internal class AppleMusicCustomLyricsTarget(
             parseMethod = parseMethod,
             ptrClass = ptrClass,
             nativeClass = nativeClass,
+            allowNativeSubmission = legacyLyrics,
         ) ?: return TargetCapabilityInstall.Degraded(
             "TTML native parser surface was unavailable; " +
                 listOf(
@@ -156,6 +258,7 @@ internal class AppleMusicCustomLyricsTarget(
         )
         val parser = OpaqueTtmlParser(
             native = nativeParser,
+            allowNativeSubmission = legacyLyrics,
             executor = preparationExecutor,
             onSubmissionReady = { id ->
                 mainHandler.post {
@@ -164,15 +267,24 @@ internal class AppleMusicCustomLyricsTarget(
             },
             logger = ModernXposedRuntime::log,
         )
-        // The one seam every submitted document passes through — the user's own
-        // file, an automatic candidate and an LLM replacement are all parsed
-        // here before the app ever sees them. Filtering the pipeline instead
-        // would miss a document already stored (or cached) before the rule
-        // existed, so the parse input is what gets the rule applied.
-        val parseDeliverable: (String) -> Any? = { ttml ->
-            parser.parse(AppleTransliterationLaneSanitizer.sanitize(ttml))
+        var refreshDirectEntry: () -> Unit = {}
+        val useDirect = if (lyricsDocumentSink?.supportsDirect() == true) {
+            val entry = installDirectEntry?.invoke(registration, ::isDirectLyricsReady) { refreshDirectEntry = it }
+            if (entry != null && entry !is TargetCapabilityInstall.Active) {
+                ModernXposedRuntime.log("Direct lyrics entry unavailable: ${entry.message}")
+            }
+            entry is TargetCapabilityInstall.Active
+        } else false
+        if (config.settings().customLyricsEnabled) {
+            installMenu?.invoke(registration)?.also {
+                if (it !is TargetCapabilityInstall.Active) ModernXposedRuntime.log("Lyric menu unavailable: ${it.message}")
+            }
         }
         registration.onClose { preparationExecutor.shutdownNow() }
+        if (!useDirect && !legacyLyrics) {
+            return TargetCapabilityInstall.Unsupported("Direct lyrics entry is unavailable")
+        }
+        val prepareLyrics = if (useDirect) parser::prepareDocument else parser::parse
         val fileReader = CustomLyricsFileReader { fileId ->
             config.openFile(fileId)?.let { input ->
                 runCatching {
@@ -242,11 +354,8 @@ internal class AppleMusicCustomLyricsTarget(
                     CustomLyricsEntry::appleMusicId,
                 )
             },
-            readTtml = readCustomTtml,
-            parseTtml = parseDeliverable,
-            onDocument = { id, ttml ->
-                LyricsPronunciationCentringBridge.reportDocument(id, ttml)
-            },
+            readTtml = fileReader::read,
+            parseTtml = prepareLyrics,
             isAlive = parser::isAlive,
             verifyPtr = parser::isValid,
             readAdamId = parser::adamIdOf,
@@ -347,7 +456,7 @@ internal class AppleMusicCustomLyricsTarget(
                     }
                 },
                 cache = runtime.cache,
-                parseTtml = parseDeliverable,
+                parseTtml = prepareLyrics,
                 isAlive = parser::isAlive,
                 verifyPtr = parser::isValid,
                 readAdamId = parser::adamIdOf,
@@ -388,7 +497,7 @@ internal class AppleMusicCustomLyricsTarget(
         llmSession = autoLyricsRuntime?.llm?.let { runtime ->
             LlmLyricsReplacementSession(
                 runtime = runtime,
-                parseTtml = parseDeliverable,
+                parseTtml = prepareLyrics,
                 isAlive = parser::isAlive,
                 verifyPtr = parser::isValid,
                 readAdamId = parser::adamIdOf,
@@ -416,8 +525,8 @@ internal class AppleMusicCustomLyricsTarget(
                 registration.onClose(translation::close)
             }
         }
-        // Every selection, including a user choice and timing copy, uses this one result channel.
-        val selectReplacement: (Long, Long, Any?) -> Any? = { id, nativeId, original ->
+        // Select source, annotations and offset once before deciding how to display the result.
+        val selectDocument: (Long, Any?) -> LyricsDocumentSelection = { id, original ->
             val settings = config.settings()
             val automaticEnabled = settings.customLyricsEnabled && settings.automaticLyricsEnabled
             val manual = if (settings.customLyricsEnabled) session.replacementFor(id) else null
@@ -425,17 +534,31 @@ internal class AppleMusicCustomLyricsTarget(
             val metadata = timingObservations.metadataOf(original)
             val nativeRaw = timingObservations.nativeTtmlOf(original)
             val manualRaw = manual?.let(parser::documentOf)
-            val explicit = if (settings.customLyricsEnabled) playback?.select(id, native, nativeRaw, manual, manualRaw) else null
+            var explicit = if (settings.customLyricsEnabled) playback?.select(id, native, nativeRaw, manual, manualRaw) else null
+            val selectionPending = settings.customLyricsEnabled && playback?.snapshot(id)?.pendingSource != null
+            val preferred = playback?.preferredSource(id)
+            if (settings.customLyricsEnabled && explicit == null && !selectionPending && preferred != null) {
+                // A preferred source may finish between selection and the pending check.
+                explicit = playback?.select(id, native, nativeRaw, manual, manualRaw)
+            }
             val sources = automaticLyricsLookupSources(settings, native != null, metadata)
-            val automatic = if (explicit == null && manual == null && automaticEnabled && playback?.preferredSource(id) == null) {
-                autoSession?.configureSources(id, sources)
-                if (sources.isNotEmpty()) autoSession?.replacementFor(id) else null
-            } else null
+            var automatic: Any? = null
+            var automaticPending = false
+            val activeAutoSession = autoSession
+            if (explicit == null && manual == null && automaticEnabled && preferred == null && activeAutoSession != null) {
+                activeAutoSession.configureSources(id, sources)
+                if (sources.isNotEmpty()) {
+                    automatic = activeAutoSession.replacementFor(id)
+                    automaticPending = automatic == null && activeAutoSession.hasPendingLookup(id)
+                    if (automatic == null && !automaticPending) automatic = activeAutoSession.readyReplacementFor(id)
+                }
+            }
             val candidate = autoSession?.candidateFor(id)
+            val waitingForSource = explicit == null && manual == null && automatic == null &&
+                (automaticPending || selectionPending && preferred != CustomLyricsSources.AM_NATIVE)
             val nativeSelected = explicit?.source == CustomLyricsSources.AM_NATIVE ||
-                (explicit == null && manual == null && automatic == null && native != null &&
-                    (!automaticEnabled || sources.isEmpty() || autoSession?.hasLookupMiss(id) == true))
-            val base = explicit?.payload ?: manual ?: automatic ?: native
+                (explicit == null && manual == null && automatic == null && native != null && !waitingForSource)
+            val base = explicit?.payload ?: manual ?: automatic ?: native.takeUnless { waitingForSource }
             val source = explicit?.source ?: when {
                 manual != null -> CustomLyricsSources.MANUAL
                 automatic != null -> candidate?.source ?: CustomLyricsSources.AUTO_CACHE
@@ -458,7 +581,6 @@ internal class AppleMusicCustomLyricsTarget(
                 (explicit != null || (playback?.manualEntry(id)?.enabled != true &&
                     !session.isMapped(id))) &&
                 metadata?.hasTranslation != true && (metadata == null || metadata.language == null || metadata.isForeign)
-            val selectionPending = playback?.snapshot(id)?.pendingSource != null
             val enhanced = if (selectionPending) {
                 llmSession?.pauseForSourceChange(id, raw)
             } else if (sourceSelected && base != null) {
@@ -479,44 +601,7 @@ internal class AppleMusicCustomLyricsTarget(
             val adjusted = if (display != null && settings.customLyricsEnabled) {
                 playback?.withOffset(id, source, display, displayRaw) ?: display
             } else display
-            // The custom document is the one being submitted: queue the same lane completion the
-            // automatic path runs, off the hook thread. The feed dedupes per track and document
-            // revision, never touches the resolver, and only ever writes the native overlay or
-            // asks the bridge to resubmit the session's merged pointer.
-            if (manual != null) {
-                customCompletion?.onDisplayed(id)
-            } else {
-                // An online (AMLL / AM-Lyrics / Lunabeat) or LLM document is submitted by this
-                // same pipeline. Upstream 1.6.9 keeps those candidates in its own per-source
-                // store, so no custom-session entry exists for them and `onDisplayed` would
-                // find no body to publish: the displayed document's own transliteration lane
-                // then never reaches the native overlay. The fork used to get this for free
-                // because its automatic publisher wrote every candidate into the custom
-                // manifest, which is exactly what made such an id "custom" here.
-                //
-                // Only the document's own lanes are published: the chain that produced the
-                // candidate already enriched it, and `adjusted` is the pointer being submitted,
-                // so re-running the enricher would only race a second pointer against it.
-                // The lane document is published into the native overlay and read
-                // back by the module's own getters, so it carries the same rule as
-                // what Apple parses: a reading it cannot render must not gate the
-                // pronunciation row on.
-                val laneDocument = (displayRaw ?: raw)?.let(AppleTransliterationLaneSanitizer::sanitize)
-                if (laneDocument != null && source != CustomLyricsSources.AM_NATIVE) {
-                    // The boundary planner only ever saw the manual custom document
-                    // (CustomLyricsReplacementSession.onDocument). Online candidates are
-                    // submitted by this same pipeline but never enter that session, so
-                    // the planner was never asked for a song the user actually plays
-                    // from AMLL/AM-Lyrics/Lunabeat: no request, no plan, no splice.
-                    LyricsPronunciationCentringBridge.reportDocument(id, laneDocument)
-                    customCompletion?.publishDisplayedLanes(
-                        appleMusicId = id,
-                        revision = "$source#" + laneDocument.hashCode(),
-                        ttml = laneDocument,
-                    )
-                }
-            }
-            parser.forSubmission(adjusted, id, nativeId)
+            LyricsDocumentSelection(adjusted, waitingForSource)
         }
         // The native lane hooks are installed by NativeLyricsFeature; this capability only
         // tells the shared delivery which songs carry a module-supplied document, so the
@@ -532,26 +617,35 @@ internal class AppleMusicCustomLyricsTarget(
             fragmentSongId = { seam.currentItemCanonicalIdOf(it, currentSong.current()) },
             nativeFragmentSongId = seam::currentItemAdamIdOf,
             itemSongId = { seam.canonicalAdamIdOf(it, currentSong.current()) },
-            selectReplacement = selectReplacement,
+            selectDocument = selectDocument,
+            allowNativeSubmission = legacyLyrics,
+            forNativeSubmission = parser::forSubmission,
+            isSubmissionPending = parser::isSubmissionPending,
+            holdNative = { fragment, id -> lyricsDocumentSink?.holdNative(fragment, id) },
+            deliverDirect = { fragment, id, document ->
+                useDirect && lyricsDocumentSink?.offerDirect(fragment, id, document) {
+                    if (registration.isActive) resultBridge.onReplacementPublished(id)
+                } == true
+            },
+            hasDirect = { fragment, id -> lyricsDocumentSink?.hasDirect(fragment, id) == true },
+            refreshDirectEntry = { if (useDirect) refreshDirectEntry() },
             automaticLookupCanDeliver = { id ->
                 autoSession?.let { it.hasPendingLookup(id) || it.readyReplacementFor(id) != null } == true
             },
             isAlive = parser::isAlive,
             isCurrentSubmission = parser::isCurrentSubmission,
             documentOf = parser::documentOf,
+            directDocumentOf = parser::directDocumentOf,
             logger = ModernXposedRuntime::log,
         ) ?: return TargetCapabilityInstall.Degraded("Lyric ViewModel result contract unavailable")
         registration.onClose(resultBridge::close)
-        if (config.settings().customLyricsEnabled) installMenu?.invoke(registration)?.let {
-            if (it !is TargetCapabilityInstall.Active) ModernXposedRuntime.log("Lyric menu unavailable: ${it.message}")
-        }
         var observedManual: CustomLyricsEntry? = null
         var observedCacheGeneration = playback?.cacheGeneration()
         playback?.let { controls ->
             controls.onSongChanged(currentSong.current()?.details?.appleMusicId)
             registration.onClose(controls.bind(
                 prepare = { id, ttml ->
-                    parseDeliverable(ttml)?.takeIf { payload ->
+                    prepareLyrics(ttml)?.takeIf { payload ->
                         parser.isValid(payload) && parser.bindAdamId(payload, id) && parser.adamIdOf(payload) == id
                     }
                 },
@@ -580,6 +674,7 @@ internal class AppleMusicCustomLyricsTarget(
 
         val parserHooked = installParserRepair() is TargetCapabilityInstall.Active
         if (parserHooked) {
+            val previousObserver = parserObserver
             parserObserver = { ttml, pointer ->
                 if (registration.isActive) {
                     runCatching {
@@ -587,30 +682,12 @@ internal class AppleMusicCustomLyricsTarget(
                             parser.isModuleParse() || NativeTtmlParseOrigin.isModuleInitiated()
                         if (moduleParse) return@runCatching
                         val metadata = TtmlTimingPolicy.metadataOf(ttml)
-                        val appleMusicId = pointer?.let(parser::adamIdOf)?.takeIf { it > 0L }
-                        // Record the displayed document even while the Adam ID
-                        // is still unbound: Apple parses first and identifies
-                        // the pointer later, and `selectReplacement` binds the
-                        // observation to the track once the pair is known.
-                        timingObservations.record(
-                            pointer,
-                            metadata,
-                            appleMusicId,
-                            rawTtml = ttml,
-                        )
-                        if (autoSession != null) {
-                            val observedId = appleMusicId
-                                ?: currentSong.current()?.details?.appleMusicId
-                                ?: 0L
-                            translationLog.log(
-                                observedId,
-                                "online-translation ttml-observed id=${appleMusicId ?: "unbound"} " +
-                                    "current=${observedId.takeIf { it > 0L } ?: "unknown"} " +
-                                    "captured=${pointer != null} bytes=${ttml.length} " +
-                                    "timing=${metadata.timingMode} " +
-                                    "appleTranslation=${metadata.hasTranslation}",
-                            )
-                        }
+                        val appleMusicId = pointer?.let(parser::adamIdOf)
+                        timingObservations.record(pointer, metadata, appleMusicId.takeUnless { moduleParse },
+                            nativeTtml = ttml.takeIf {
+                                !moduleParse &&
+                                    (lyricsDocumentSink != null || autoLyricsRuntime?.llm != null || playback != null)
+                            })
                         if (
                             appleMusicId != null &&
                             currentSong.current()?.details?.appleMusicId == appleMusicId &&
@@ -625,7 +702,7 @@ internal class AppleMusicCustomLyricsTarget(
                     }
                 }
             }
-            registration.onClose { parserObserver = null }
+            registration.onClose { parserObserver = previousObserver }
         }
         // Attach the exact host ViewModel and guard an empty native fallback.
         // Selection and recovery still publish through the upstream result channel.
@@ -641,15 +718,43 @@ internal class AppleMusicCustomLyricsTarget(
                     ModernXposedRuntime.log("custom lyrics native delivery binding failed: $error")
                 }
                 resultBridge.attach(fragment, publish = !emptyInstall)
-                if (emptyInstall && resultBridge.suppressEmptyInstall(fragment)) param.result = null
+                val pointer = param.args.getOrNull(0)
+                if (resultBridge.deferNativeInstall(fragment, pointer) ||
+                    (emptyInstall && resultBridge.suppressEmptyInstall(fragment))) {
+                    param.extras[SUPPRESSED_EMPTY_INSTALL] = true
+                    param.result = null
+                } else if (lyricsDocumentSink != null) beginNativeInstallTrace(param)
             }
             override fun afterHookedMethod(param: MethodHookParam) {
-                if (param.throwable == null) param.thisObject?.let { fragment ->
-                    resultBridge.onInstalled(fragment, param.args.getOrNull(0))
+                endNativeInstallTrace(param)
+                if (param.throwable != null || param.extras[SUPPRESSED_EMPTY_INSTALL] == true) return
+                val fragment = param.thisObject ?: return
+                val pointer = param.args.getOrNull(0)
+                val sink = lyricsDocumentSink
+                if (sink == null) {
+                    resultBridge.onInstalled(fragment, pointer)
+                    return
+                }
+                resultBridge.onInstalled(fragment, pointer) { currentId, installed ->
+                    val ttml = installed?.let { parser.documentOf(it) ?: timingObservations.nativeTtmlOf(it) }
+                    sink.onInstalled(fragment, currentId, installed, ttml)
                 }
             }
         })
         if (!hooked) return TargetCapabilityInstall.Degraded("Lyric ViewModel owner hook unavailable")
+        fun replacementReady(id: Long): Boolean = session.replacementOrPrepareFor(id) != null ||
+            autoSession?.replacementFor(id) != null || playback?.hasReadyLyrics(id) == true
+
+        if (useDirect) {
+            directReadiness = readiness@{ item ->
+                if (!config.settings().customLyricsEnabled) return@readiness false
+                val current = currentSong.current() ?: return@readiness false
+                val id = seam.canonicalAdamIdOf(item, current) ?: return@readiness false
+                id == current.details.appleMusicId && (session.readyReplacementFor(id) != null ||
+                    autoSession?.readyReplacementFor(id) != null || playback?.hasReadyLyrics(id) == true)
+            }
+            registration.onClose { directReadiness = null }
+        }
         val availabilityResolution = symbols.resolve(AppleMusicSymbols.LyricsAvailabilityPredicate)
         val availabilityMethod = availabilityResolution.valueOrNull()
         val availabilityHooked = availabilityMethod != null && runCatching {
@@ -665,9 +770,7 @@ internal class AppleMusicCustomLyricsTarget(
                         session.ensureRequested(appleMusicId)
                         autoSession?.configureSources(appleMusicId, sources)
                         autoSession?.ensureRequested(appleMusicId)
-                        val replacementReady = session.replacementOrPrepareFor(appleMusicId) != null ||
-                            autoSession?.replacementFor(appleMusicId) != null ||
-                            playback?.hasReadyLyrics(appleMusicId) == true
+                        val replacementReady = replacementReady(appleMusicId)
                         // The first host check can gate both the item update and its lyrics request.
                         val cachedLyricsAvailable = !replacementReady && playback?.hasCachedLyrics(
                             appleMusicId,
@@ -728,7 +831,7 @@ internal class AppleMusicCustomLyricsTarget(
                 listOf(
                     installMethodResolution.summary,
                     availabilityResolution.summary,
-                    "delivery=ViewModel-result",
+                    if (useDirect) "delivery=Fantastic" else "delivery=ViewModel-result",
                     ptrResolution.summary,
                     nativeResolution.summary,
                     parserResolution.summary,
@@ -740,6 +843,10 @@ internal class AppleMusicCustomLyricsTarget(
         )
     }
 
+    private companion object {
+        const val SUPPRESSED_EMPTY_INSTALL = "lyricInstall.suppressedEmpty"
+        const val NATIVE_INSTALL_TRACE = "lyricInstall.nativeTrace"
+    }
 }
 
 /** Explicit script wins over region; ambiguous Chinese locales are left unchanged. */

@@ -262,6 +262,7 @@ private fun productionFeatureInstallationModule(
             FeatureInstallationPlan(feature = TitleCorrectionFeature()),
             FeatureInstallationPlan(feature = NativeLyricsFeature()),
             FeatureInstallationPlan(feature = LyricsParserFeature()),
+            FeatureInstallationPlan(feature = LyricsComponentFeature()),
             FeatureInstallationPlan(feature = CustomLyricsFeature()),
             // The actual resource hook is installed during the Application
             // before-hook; this plan records its final health alongside the

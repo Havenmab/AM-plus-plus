@@ -153,10 +153,77 @@ def verify_fragment_contracts(document, classes, failures):
     for name in ('topBarActions', 'topBarMenus'):
         if name in document:
             sections[f'{name}.members'] = document[name].get('members')
+    lyrics_component = document.get('lyricsComponent')
+    if lyrics_component is not None:
+        if not isinstance(lyrics_component, dict) or lyrics_component.get('contractVersion') != 4:
+            failures.append('lyricsComponent: missing versioned contract')
+        else:
+            required = {
+                'methods': {'mediaBrowser', 'mediaPosition', 'isPlaying', 'playWhenReady', 'seek', 'play',
+                            'playerEvents', 'hasPlayerEvent', 'addChromeScrollListener',
+                            'removeChromeScrollListener', 'chromeScrollState', 'chromeScrolled'},
+                'fields': {'listenerFragment', 'playerEventFlags', 'chromeScrollListeners',
+                           'nativeAdapter', 'translationSelected', 'pronunciationSelected'},
+            }
+            for group, roles in required.items():
+                entries = lyrics_component.get(group)
+                for role in sorted(roles - (entries.keys() if isinstance(entries, dict) else set())):
+                    failures.append(f'lyricsComponent.{group}.{role}: missing required role')
+            sections['lyricsComponent'] = lyrics_component
+    local_clock = document.get('lyricsComponentLocalClock')
+    if local_clock is not None:
+        if not isinstance(local_clock, dict) or local_clock.get('contractVersion') != 1:
+            failures.append('lyricsComponentLocalClock: missing versioned contract')
+        else:
+            for group, roles in {'methods': {'routeExtras', 'positionUs'}, 'fields': {'positionSupplier'}}.items():
+                entries = local_clock.get(group)
+                for role in sorted(roles - (entries.keys() if isinstance(entries, dict) else set())):
+                    failures.append(f'lyricsComponentLocalClock.{group}.{role}: missing required role')
+            sections['lyricsComponentLocalClock'] = local_clock
+    direct_entry = document.get('lyricsDirectEntry')
+    if direct_entry is not None:
+        if not isinstance(direct_entry, dict):
+            failures.append('lyricsDirectEntry: invalid member inventory')
+        else:
+            click_class = direct_entry.get('songLyricsClickClass')
+            if not isinstance(click_class, str) or descriptor(click_class) not in classes:
+                failures.append('lyricsDirectEntry.songLyricsClickClass: class not found')
+            required = {
+                'methods': {'paneAvailable', 'activity', 'bindControls', 'notifyPlaybackItem'},
+                'fields': {'controlItem', 'controlLyricsButton', 'controlLyricsClick'},
+            }
+            for group, roles in required.items():
+                entries = direct_entry.get(group)
+                for role in sorted(roles - (entries.keys() if isinstance(entries, dict) else set())):
+                    failures.append(f'lyricsDirectEntry.{group}.{role}: missing required role')
+            if 'songLyricsClickActionId' in direct_entry:
+                action = direct_entry.get('fields', {}).get('songLyricsClickAction', {})
+                if (type(direct_entry['songLyricsClickActionId']) is not int or
+                        action.get('type') != 'int' or action.get('owner') != click_class):
+                    failures.append('lyricsDirectEntry.songLyricsClickAction: missing exact action field')
+            sections['lyricsDirectEntry'] = direct_entry
+    component_presentation = document.get('lyricsComponentPresentation')
+    if component_presentation is not None:
+        if not isinstance(component_presentation, dict) or component_presentation.get('contractVersion') != 1:
+            failures.append('lyricsComponentPresentation: missing versioned contract')
+        else:
+            required = {
+                'methods': {'liveValue', 'setLiveValue', 'translationAvailable', 'pronunciationAvailable',
+                            'translationPreference', 'pronunciationPreference', 'setTranslationPreference',
+                            'setPronunciationPreference', 'setEmpty', 'finishLoading', 'showLoading'},
+                'fields': {'viewModel', 'emptyLabel', 'loadingFragment'},
+            }
+            for group, roles in required.items():
+                entries = component_presentation.get(group)
+                for role in sorted(roles - (entries.keys() if isinstance(entries, dict) else set())):
+                    failures.append(f'lyricsComponentPresentation.{group}.{role}: missing required role')
+            sections['lyricsComponentPresentation'] = component_presentation
     pronunciation = document.get('lyricPronunciation')
-    if pronunciation is not None:
+    if pronunciation is None and lyrics_component is not None:
+        failures.append('lyricPronunciation.methods.requestLyrics: missing official pronunciation request')
+    elif pronunciation is not None:
         sections['lyricPronunciation'] = pronunciation
-        required_methods = {
+        required_methods = {'requestLyrics'} if 'beta' not in document['versionName'].lower() else {
             'evaluate', 'match', 'songInfo', 'address', 'songLanguage', 'setTranslation',
             'pronunciationLanguages', 'vectorSize', 'vectorGet',
         }
@@ -248,6 +315,25 @@ def verify_fragment_contracts(document, classes, failures):
                 for role in sorted(roles - entries.keys()):
                     failures.append(f'lyricBackgroundHighlight.{group}.{role}: missing required role')
             sections['lyricBackgroundHighlight'] = background
+            entry = background.get('duetEntry')
+            if entry is not None:
+                key = 'lyricBackgroundHighlight.duetEntry'
+                if not isinstance(entry, dict) or entry.get('contractVersion') != 1:
+                    failures.append(f'{key}: missing versioned contract')
+                else:
+                    required = {
+                        'methods': {'lineEvent', 'lineAgent'},
+                        'fields': {'eventFragment', 'fragmentAdapter'},
+                        'constructors': {'request'},
+                    }
+                    for group, roles in required.items():
+                        entries = entry.get(group, {})
+                        if not isinstance(entries, dict):
+                            failures.append(f'{key}.{group}: invalid inventory')
+                            continue
+                        for role in sorted(roles - entries.keys()):
+                            failures.append(f'{key}.{group}.{role}: missing required role')
+                    sections[key] = entry
     # Optional navigation startup prewarm. A declared capability needs its exact contract.
     prewarm = document.get('startupPagePrewarm')
     capability = (document.get('capabilities') or {}).get('startupPagePrewarm') is True
@@ -608,10 +694,14 @@ def verify_artist_compose_contract(document, classes, failures):
     return checks
 
 
+def uses_legacy_lyrics(document):
+    return document.get('family') == 'legacy-activity' or 'beta' in document['versionName'].lower()
+
+
 def verify_lyric_blur_contract(document, classes, failures):
     """Independent blur inventory for both host families; run only when the verifier is requested."""
     data = document.get('lyricBlur')
-    if data is None and not document.get('productionEnabled'):
+    if not uses_legacy_lyrics(document) or not document.get('productionEnabled'):
         return 0
     if not isinstance(data, dict) or data.get('contractVersion') != 1:
         failures.append('lyricBlur: missing versioned production contract')
@@ -668,7 +758,7 @@ def verify_lyric_result_submission(document, classes, failures):
         failures.append('lyricResultSubmission: invalid versioned contract')
         return 0
     script = data.get('methods', {}).get('pointerScript', {})
-    if script.get('returns') != 'boolean':
+    if uses_legacy_lyrics(document) and script.get('returns') != 'boolean':
         failures.append('lyricResultSubmission.pointerScript: setScript returns boolean')
     primitive = {'void': 'V', 'int': 'I', 'long': 'J', 'boolean': 'Z'}
     def descriptor(name):
@@ -680,6 +770,8 @@ def verify_lyric_result_submission(document, classes, failures):
                     'pointerGet', 'pointerAdamId', 'pointerScript', 'clear'},
         'fields': {'fragmentViewModel', 'lyricsResult'},
     }
+    if not uses_legacy_lyrics(document):
+        required['methods'] -= {'systemLyricsLanguage', 'pointerScript'}
     for group in ('methods', 'fields'):
         entries = data.get(group)
         if not isinstance(entries, dict) or not entries:

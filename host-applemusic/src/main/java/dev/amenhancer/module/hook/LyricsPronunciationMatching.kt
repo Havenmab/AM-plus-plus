@@ -3,35 +3,39 @@ package dev.amenhancer.module.hook
 import dev.amenhancer.host.applemusic.AppleMusicHostProfile
 import java.util.Locale
 
-/**
- * Request and match lyric pronunciations, with extra fallbacks for CJK app languages.
- *
- * The hooks are installed once and stay installed; the module's own "lyrics
- * pronunciation" preference is read at **call time** through [enabled] instead of
- * at install time. Gating the install on the preference meant a toggle in the
- * module's settings could not take effect until Apple Music was restarted (the
- * factory reads the setting once, and [install] is idempotent), while the hooks'
- * effects — the extra `en-Latn` request, the language short-circuit and the
- * match fallback — are all per-call, so they can just as well be switched off
- * between two calls.
- */
+/** Requests official lyric pronunciations and supplies matching for legacy native lyrics. */
 internal object LyricsPronunciationMatching {
     private var installed = false
 
     @Synchronized
-    fun install(
-        profile: AppleMusicHostProfile,
-        loader: ClassLoader,
-        enabled: () -> Boolean = { true },
-    ) {
+    fun install(profile: AppleMusicHostProfile, loader: ClassLoader) {
+        if (!profile.productionEnabled || installed) return
         val names = profile.document.optJSONObject("lyricPronunciation") ?: return
-        if (installed) return
         val registration = HookRegistrationScope()
         runCatching {
-            val members = FragmentProfileMembers(loader, names, "lyricPronunciation", FragmentMemberRequirements(
-                methods = setOf("evaluate", "match", "songInfo", "address", "songLanguage", "setTranslation",
-                    "pronunciationLanguages", "vectorSize", "vectorGet"),
-            ))
+            val legacyLyrics = profile.usesLegacyLyrics
+            val methods = if (legacyLyrics) {
+                setOf("evaluate", "match", "songInfo", "address", "songLanguage", "setTranslation",
+                    "pronunciationLanguages", "vectorSize", "vectorGet")
+            } else setOf("requestLyrics")
+            val members = FragmentProfileMembers(loader, names, "lyricPronunciation", FragmentMemberRequirements(methods = methods))
+            fun hook(role: String, callback: ModernMethodHook) {
+                check(ModernXposedRuntime.hookMethod(members.method(role), callback, registration)) { role }
+            }
+            if (names.optJSONObject("methods")?.has("requestLyrics") == true) {
+                hook("requestLyrics", object : ModernMethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        // The second language array feeds l[script]; the first feeds l[lyrics].
+                        @Suppress("UNCHECKED_CAST")
+                        val scripts = param.args.getOrNull(3) as? Array<String> ?: return
+                        if (scripts.none { "en-Latn".equals(it, ignoreCase = true) }) {
+                            param.args[3] = scripts + "en-Latn"
+                        }
+                    }
+                })
+            }
+            if (!legacyLyrics) return@runCatching
+
             val evaluation = ThreadLocal<Evaluation>()
             val address = members.method("address")
             val songInfo = members.method("songInfo")
@@ -54,27 +58,6 @@ internal object LyricsPronunciationMatching {
                     if (allowOtherScripts && first == null) first = tag
                 }
                 return first
-            }
-
-            /** The module's preference, read per call; a throwing provider keeps the hooks on. */
-            fun active(): Boolean = runCatching { enabled() }.getOrDefault(true)
-
-            fun hook(role: String, callback: ModernMethodHook) {
-                check(ModernXposedRuntime.hookMethod(members.method(role), callback, registration)) { role }
-            }
-
-            if (names.optJSONObject("methods")?.has("requestLyrics") == true) {
-                hook("requestLyrics", object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!active()) return
-                        // This array feeds l[script]. Keep l[lyrics] and the native script order.
-                        @Suppress("UNCHECKED_CAST")
-                        val scripts = param.args.getOrNull(3) as? Array<String> ?: return
-                        if (scripts.none { "en-Latn".equals(it, ignoreCase = true) }) {
-                            param.args[3] = scripts + "en-Latn"
-                        }
-                    }
-                })
             }
 
             // The same matcher is used when selecting the native track, building the menu,
@@ -137,13 +120,13 @@ internal object LyricsPronunciationMatching {
                     param.result = false
                 }
             })
-
+        }.onSuccess {
             registration.activate()
             installed = true
-            ModernXposedRuntime.log("Native lyrics pronunciation hooks installed (${profile.id})")
+            ModernXposedRuntime.log("Lyric pronunciation hooks installed (${profile.id})")
         }.onFailure { error ->
             registration.close()
-            ModernXposedRuntime.log("Native lyrics pronunciation hooks unavailable (${profile.id})", error)
+            ModernXposedRuntime.log("Lyric pronunciation hooks unavailable (${profile.id})", error)
         }
     }
 

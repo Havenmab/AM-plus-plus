@@ -6,10 +6,8 @@ import android.os.Looper
 import android.os.Trace
 import dev.amenhancer.module.config.TargetConfigClient
 import dev.amenhancer.module.lyrics.AmllTtmlFormatConverter
-import dev.amenhancer.module.lyrics.AppleTransliterationLaneSanitizer
 import dev.amenhancer.module.lyrics.CustomLyricsFilePolicy
 import dev.amenhancer.module.lyrics.CustomLyricsFileReader
-import dev.amenhancer.module.lyrics.online.TrackScopedDiagnostics
 import dev.amenhancer.module.model.CustomLyricsEntry
 import dev.amenhancer.module.model.CustomLyricsSources
 import java.util.Locale
@@ -292,56 +290,6 @@ internal class AppleMusicCustomLyricsTarget(
                 }.getOrNull()
             }
         }
-        val translationLog = TrackScopedDiagnostics(ModernXposedRuntime::log)
-        // The submitted replacement for the current request. Every source below
-        // goes through this one callback, so the native result observer remains
-        // the only installer instead of an out-of-band Fragment re-entry.
-        // The other half of a successful completion: the enricher's merged
-        // document (the user's body plus the injected lanes). The feed forwards
-        // it here and the custom session re-parses it as the track's preferred
-        // replacement only after proving the body is unchanged; the bridge then
-        // re-submits that prepared pointer through the host result channel.
-        var publishMergedDocument: (Long, String, String) -> Unit = { _, _, _ -> }
-        // The custom path's half of the runtime's translation/pronunciation
-        // completion. The automatic path stays closed for every manual/mapped
-        // id: when its enrichment returns null it falls through to
-        // `resolverFetch`, which would replace the user's body with a searched
-        // document. This feed therefore calls the same enricher directly, for
-        // the document the custom session is about to display: its overlay side
-        // effect delivers the lanes and its merged document becomes the
-        // session's preferred pointer once the body invariant holds.
-        val customCompletion = autoLyricsRuntime?.let { runtime ->
-            runtime.translationEnricher?.let { enrich ->
-                CustomLyricsCompletionFeed(
-                    enrich = enrich,
-                    executor = runtime.executor,
-                    log = { appleMusicId, line -> translationLog.log(appleMusicId, line) },
-                    // HLE's supplement store refreshes on its content change
-                    // (`AppleSupplementDataReceive` → `refreshAppleLyricsSupplementPresentation`);
-                    // the feed's overlay write is the fork's equivalent. Wired to
-                    // the native lyric delivery this target already owns.
-                    onOverlayUpdated = { appleMusicId ->
-                        nativeLyricDelivery?.onCustomOverlayUpdated(appleMusicId)
-                    },
-                    onMergedDocument = { appleMusicId, raw, merged ->
-                        publishMergedDocument(appleMusicId, raw, merged)
-                    },
-                    // The displayed document's own lanes are published before the
-                    // enricher: a custom document that already carries its
-                    // translation produces no merged document, so this is the only
-                    // write that carries its (Word-timed) romanization into the
-                    // model the native getters can serve.
-                    onDisplayedDocument = { appleMusicId, ttml ->
-                        runtime.nativeLyricOverlay.publishDisplayed(appleMusicId, ttml)
-                    },
-                )
-            }
-        }
-        val readCustomTtml: (CustomLyricsEntry) -> String? = { entry ->
-            fileReader.read(entry)?.also { ttml ->
-                customCompletion?.remember(entry.appleMusicId, entry.sha256, ttml)
-            }
-        }
         var refreshSession: AutoLyricsRefreshSession? = null
         var llmSession: LlmLyricsReplacementSession? = null
         var autoSession: AutoLyricsReplacementSession? = null
@@ -370,23 +318,6 @@ internal class AppleMusicCustomLyricsTarget(
             executor = preparationExecutor,
             logger = ModernXposedRuntime::log,
         )
-        // The custom session now exists: a completed enrichment publishes its
-        // merged document as the track's preferred replacement pointer and asks
-        // the bridge to submit it. Idempotent per (track, merged content) and
-        // body-checked inside the session, so a repeated completion is a no-op
-        // and the user's body can never be replaced.
-        publishMergedDocument = { appleMusicId, rawTtml, mergedTtml ->
-            val published = session.publishMerged(appleMusicId, rawTtml, mergedTtml)
-            translationLog.log(
-                appleMusicId,
-                "online-translation merged-publish id=$appleMusicId published=$published",
-            )
-            if (published) {
-                mainHandler.post {
-                    if (registration.isActive) resultBridge.onReplacementPublished(appleMusicId)
-                }
-            }
-        }
         refreshSession = autoLyricsRuntime?.let { runtime ->
             val refreshSong = runtime.refreshSong ?: return@let null
             val refreshExecutor = runtime.refreshExecutor ?: return@let null
@@ -410,41 +341,8 @@ internal class AppleMusicCustomLyricsTarget(
         autoSession = autoLyricsRuntime?.let { runtime ->
             AutoLyricsReplacementSession(
                 fetchCandidate = { appleMusicId, source ->
-                    val enrich = runtime.translationEnricher
-                    val observedMetadata = timingObservations.metadataOfAppleMusicId(appleMusicId)
-                    val displayedTtml = enrich?.let {
-                        runCatching {
-                            timingObservations.rawTtmlOfAppleMusicId(appleMusicId)
-                        }.getOrNull()
-                    }
-                    if (enrich != null) {
-                        translationLog.log(
-                            appleMusicId,
-                            "online-translation capture id=$appleMusicId " +
-                                "rawTtml=${if (displayedTtml != null) "present" else "absent"} " +
-                                "observed=${observedMetadata != null} " +
-                                "timing=${observedMetadata?.timingMode ?: "none"}",
-                        )
-                    }
-                    // Apple's synced document and the online translation lane
-                    // share the automatic chain: the displayed document is
-                    // replaced only when it has no timing, otherwise only the
-                    // missing lane is merged.
-                    val fetched = selectAutoLyricsFetch(
-                        enrich = enrich,
-                        displayedTtml = displayedTtml,
-                        appleMusicId = appleMusicId,
-                        resolverFetch = runtime.resolver::fetch,
-                    )
-                    if (enrich != null) {
-                        translationLog.log(
-                            appleMusicId,
-                            "online-translation inject id=$appleMusicId " +
-                                "source=${fetched?.source ?: "none"} " +
-                                "published=${fetched != null}",
-                        )
-                    }
-                    fetched?.let { candidate ->
+                    // The core checked this source cache; fetch only the provider it requested.
+                    runtime.resolver.fetch(appleMusicId, listOf(source))?.let { candidate ->
                         val details = currentSong.current()
                             ?.takeIf { it.details.appleMusicId == appleMusicId }
                             ?.details
@@ -470,7 +368,7 @@ internal class AppleMusicCustomLyricsTarget(
                 },
                 isAllowed = { appleMusicId ->
                     config.settings().let { it.customLyricsEnabled && it.automaticLyricsEnabled } &&
-                        runtime.playback?.isSuppressed(appleMusicId) != true &&
+                        !runtime.playback.isSuppressed(appleMusicId) &&
                         (playback?.manualEntry(appleMusicId)?.enabled != true) &&
                         (!session.isMapped(appleMusicId)) &&
                         playback?.preferredSource(appleMusicId) == null
@@ -603,13 +501,6 @@ internal class AppleMusicCustomLyricsTarget(
             } else display
             LyricsDocumentSelection(adjusted, waitingForSource)
         }
-        // The native lane hooks are installed by NativeLyricsFeature; this capability only
-        // tells the shared delivery which songs carry a module-supplied document, so the
-        // app's own refresh never re-presents over it.
-        nativeLyricDelivery?.setModuleSupplementSongResolver { appleMusicId ->
-            session.replacementFor(appleMusicId) != null ||
-                autoSession?.readyReplacementFor(appleMusicId) != null
-        }
         resultBridge = LyricsResultSubmissionBridge.create(
             symbols = symbols,
             registration = registration,
@@ -678,9 +569,7 @@ internal class AppleMusicCustomLyricsTarget(
             parserObserver = { ttml, pointer ->
                 if (registration.isActive) {
                     runCatching {
-                        val moduleParse =
-                            parser.isModuleParse() || NativeTtmlParseOrigin.isModuleInitiated()
-                        if (moduleParse) return@runCatching
+                        val moduleParse = parser.isModuleParse()
                         val metadata = TtmlTimingPolicy.metadataOf(ttml)
                         val appleMusicId = pointer?.let(parser::adamIdOf)
                         timingObservations.record(pointer, metadata, appleMusicId.takeUnless { moduleParse },
@@ -689,6 +578,7 @@ internal class AppleMusicCustomLyricsTarget(
                                     (lyricsDocumentSink != null || autoLyricsRuntime?.llm != null || playback != null)
                             })
                         if (
+                            !moduleParse &&
                             appleMusicId != null &&
                             currentSong.current()?.details?.appleMusicId == appleMusicId &&
                             !session.isMapped(appleMusicId) && playback?.preferredSource(appleMusicId) == null
@@ -710,13 +600,6 @@ internal class AppleMusicCustomLyricsTarget(
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val fragment = param.thisObject ?: return
                 val emptyInstall = param.args.isNotEmpty() && param.args[0] == null
-                val pointer = param.args.getOrNull(0)
-                runCatching {
-                    nativeLyricDelivery?.onLyricsPointer(pointer)
-                    nativeLyricDelivery?.onLyricsPresentation(fragment, pointer)
-                }.onFailure { error ->
-                    ModernXposedRuntime.log("custom lyrics native delivery binding failed: $error")
-                }
                 resultBridge.attach(fragment, publish = !emptyInstall)
                 val pointer = param.args.getOrNull(0)
                 if (resultBridge.deferNativeInstall(fragment, pointer) ||
@@ -837,7 +720,6 @@ internal class AppleMusicCustomLyricsTarget(
                     parserResolution.summary,
                     parseMethodResolution.summary,
                     "timingHooked=$parserHooked",
-                    "nativeLyricModel=${nativeLyricDelivery != null}",
                     seam.fieldSummary.orEmpty(),
                 ).joinToString("; "),
         )
@@ -873,9 +755,9 @@ internal fun selectLyricsInjectionAdamId(
 
 /**
  * Apple emits a null SongInfoPtr when a playback item has no native lyrics,
- * and a live SongInfoPtr otherwise. Both forms can be submitted by the result
- * bridge for a request whose replacement is still preparing; the bridge
- * applies the same current-item and lifecycle gates to both.
+ * and a live SongInfoPtr otherwise. Both forms can be recorded by the
+ * ready-late reapply ledger while their custom replacement is preparing; the
+ * ledger applies the same current-item and lifecycle gates to both.
  */
 internal fun acceptsLyricsInstallArguments(args: Array<Any?>, ptrClass: Class<*>): Boolean =
     args.isNotEmpty() && (args[0] == null || ptrClass.isInstance(args[0]))
@@ -899,48 +781,6 @@ internal fun shouldPrepareAutomaticLyrics(
     manualReplacement: Any?,
     autoEligible: Boolean,
 ): Boolean = manualReplacement == null && autoEligible
-
-/**
- * Picks the candidate the automatic path should prepare.
- *
- * With the translation toggle on, [enrich] is non-null and a previously
- * observed displayed document [displayedTtml] routes the lookup through it.
- * When enrichment returns null — no translation needed, no source found, or any
- * failure — the fixed resolver still runs, exactly as it did before the
- * translation feature existed. Failing closed here would let enabling the
- * translation toggle suppress a lyric supplement that otherwise worked.
- * Only the merged document produced by a successful enrichment is attributed to
- * [ONLINE_TRANSLATION_LYRIC_SOURCE].
- */
-internal fun selectAutoLyricsFetch(
-    enrich: ((Long, String) -> String?)?,
-    displayedTtml: String?,
-    appleMusicId: Long,
-    resolverFetch: (Long) -> AutoLyricsCandidate?,
-): AutoLyricsCandidate? {
-    val enriched: () -> AutoLyricsCandidate? = {
-        if (enrich == null || displayedTtml == null) {
-            null
-        } else {
-            runCatching { enrich.invoke(appleMusicId, displayedTtml) }.getOrNull()
-                ?.let { merged -> AutoLyricsCandidate(ONLINE_TRANSLATION_LYRIC_SOURCE, merged) }
-        }
-    }
-    // The fixed providers (AMLL → Lunabeat → AM-Lyrics) are asked FIRST, because their documents
-    // carry word-level timing and often their own translation/romanization; the four third-party
-    // search sources exist to fill the translation lane afterwards.  Asking the enricher first used
-    // to short-circuit that: any song whose translation could be merged kept Apple's line-timed
-    // document, so a better word-timed one in AMLL was never even requested.
-    //
-    // Apple's own *word*-timed document is the one exception.  It is already the finest timeline
-    // available, so replacing it could only make playback worse; there the lanes are filled and
-    // the resolver is only the fallback when enrichment yields nothing.
-    val appleIsWord = displayedTtml != null && TtmlTimingPolicy.isWord(displayedTtml)
-    if (appleIsWord) {
-        return enriched() ?: resolverFetch(appleMusicId)
-    }
-    return resolverFetch(appleMusicId) ?: enriched()
-}
 
 internal fun shouldExposeCustomLyrics(
     nativeLyricsAvailable: Boolean,

@@ -64,7 +64,6 @@ internal object LyricsPronunciationMatching {
             // and deciding whether the selected pronunciation is visible.
             hook("match", object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!active()) return
                     if (param.throwable != null || param.result != null) return
                     val allowOtherScripts = isCjk(Locale.getDefault().language)
                     runCatching { fallbackTag(param.args[0], allowOtherScripts) }
@@ -74,11 +73,8 @@ internal object LyricsPronunciationMatching {
 
             hook("evaluate", object : ModernMethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    // Always unwind, so a preference flip between the two callbacks can
-                    // never leak an armed evaluation into the next song.
                     param.extras["previousEvaluation"] = evaluation.get()
                     evaluation.remove()
-                    if (!active()) return
                     val language = Locale.getDefault().language
                     if (!isCjk(language)) return
                     val pointer = param.args[0] ?: return
@@ -95,7 +91,6 @@ internal object LyricsPronunciationMatching {
 
             hook("songLanguage", object : ModernMethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!active()) return
                     val current = evaluation.get() ?: return
                     val song = param.thisObject ?: return
                     if (current.languageRead || param.throwable != null || addressOf(song) != current.songAddress) return
@@ -130,8 +125,10 @@ internal object LyricsPronunciationMatching {
         }
     }
 
-    private fun isCjk(language: String): Boolean =
-        PronunciationAlignmentMath.isCjkLanguage(language)
+    private fun isCjk(language: String): Boolean = when (language) {
+        "zh", "yue", "ja", "ko" -> true
+        else -> false
+    }
 
     private class Evaluation(val songAddress: Long, val uiLanguage: String) {
         var languageRead = false

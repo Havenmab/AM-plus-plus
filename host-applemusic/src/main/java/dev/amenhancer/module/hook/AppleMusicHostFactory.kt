@@ -12,9 +12,6 @@ import android.widget.TextView
 import dev.amenhancer.host.applemusic.AppleMusicHostProfile
 import dev.amenhancer.module.ModuleConstants
 import dev.amenhancer.module.config.TargetConfigClient
-import dev.amenhancer.module.lyrics.online.NativeLyricOverlayStore
-import io.github.proify.lyricon.amprovider.xposed.AppleMusicHookResolver
-import io.github.proify.lyricon.amprovider.xposed.AppleMusicVersion
 
 /** Apple Music composition; the application supplies configuration and automatic-lyric services. */
 object AppleMusicHostFactory {
@@ -63,24 +60,11 @@ object AppleMusicHostFactory {
     fun installChromeHooks(loader: ClassLoader, build: TargetBuild, observer: ChromeHookObserver): HostSubscription =
         LegacyChromeHookInstaller.install(loader, build, observer)
     fun newTypefaceResources(): LyricsTypefaceResourceBinding = LyricsTypefaceSession()
-    /** Lyric font-size / line-spacing scales; independent of the typeface and online-lyrics features. */
-    fun newTypographyResources(): LyricsTypographyResourceBinding = LyricsTypographySession()
     fun registerDualPaneResources() {
         DualPaneResourceHook.install()
         FragmentDualPaneResources.install()
     }
-    /**
-     * Auxiliary lyric resource hooks: credits row identity, plus the word-splice reading row.
-     *
-     * The reading's own centring is not registered here any more — the host's pronunciation pair
-     * alignment does it (see [installLyricPronunciationPairAlignment]) — so what is left is the one
-     * placement that is ours: several mora readings spliced into one word, and only where a plan
-     * says so.
-     */
-    fun registerLyricAuxiliaryResources() {
-        LyricCreditsRowResourceHook.install()
-        LyricsPronunciationWordAlignment.install()
-    }
+    fun registerLyricAuxiliaryResources() = LyricCreditsRowResourceHook.install()
     fun installLayoutCallbacks() = LayoutInflationRegistry.install()
     fun registerChromeResources(observer: (View) -> Unit) {
         listOf("bottom_navigation", "mini_player").forEach { name ->
@@ -91,15 +75,6 @@ object AppleMusicHostFactory {
     private fun installLyricPronunciationPairAlignment(
         profile: AppleMusicHostProfile,
         resources: Resources,
-        /**
-         * 「歌词效果优化」, read at inflation time.
-         *
-         * Pair alignment centres the reading under its glyph, which is a lyric *effect*: with the
-         * switch off Apple's own container geometry has to stay untouched, exactly as the native
-         * line alignment and the karaoke effects do.  The registration itself is fixed so the
-         * switch can change without reinstalling the hooks.
-         */
-        enabled: () -> Boolean,
     ): TargetCapabilityInstall {
         val layoutName = profile.document.optJSONObject("layoutVariants")
             ?.optString("lyricPronunciationPairLayout").orEmpty()
@@ -110,7 +85,6 @@ object AppleMusicHostFactory {
             return TargetCapabilityInstall.Degraded("Word pronunciation pair layout is missing: $layoutName")
         }
         LayoutInflationRegistry.register(layoutName) { root ->
-            if (!runCatching(enabled).getOrDefault(false)) return@register
             if (root is LinearLayout && root.orientation == LinearLayout.VERTICAL &&
                 root.layoutParams?.width == ViewGroup.LayoutParams.WRAP_CONTENT
             ) {
@@ -131,8 +105,6 @@ object AppleMusicHostFactory {
         lyricsTypefaceSession: LyricsTypefaceResourceBinding,
         currentSong: CurrentSongIdentityCache = CurrentSongIdentityCache(),
         autoLyricsRuntime: AutoLyricsRuntime? = null,
-        timingObservations: TtmlTimingObservationRegistry = TtmlTimingObservationRegistry(),
-        nativeLyricOverlay: NativeLyricOverlayStore = NativeLyricOverlayStore(),
         onOpenLyricsMenu: (Activity) -> Unit = {},
     ): TargetAdaptation {
         val build = targetBuild(application)
@@ -206,10 +178,7 @@ object AppleMusicHostFactory {
             val alignment = installLineLyricAgentAlignment(profile, classLoader, application.resources) {
                 config.settings().lyricEffectsOptimizationEnabled
             }
-            val pronunciationAlignment = installLyricPronunciationPairAlignment(
-                profile,
-                application.resources,
-            ) { config.settings().lyricEffectsOptimizationEnabled }
+            val pronunciationAlignment = installLyricPronunciationPairAlignment(profile, application.resources)
             val terminal = AppleMusicCjkTerminalGradientTarget(profile, classLoader).install()
             val splitGlow = karaokeAnimation.installSplitWordGlow(
                 profile.document.optJSONObject("cjk")?.optJSONObject("splitWordGlow"),
@@ -287,7 +256,7 @@ object AppleMusicHostFactory {
             ),
             catalogLanguage = AppleMusicCatalogLanguageTarget(
                 symbols = resolver,
-                rawTargetLanguage = settings.regionSelection.catalogLanguage.orEmpty(),
+                rawTargetLanguage = settings.titleCorrectionMode.catalogLanguage.orEmpty(),
             ),
             hleMetadata = HleMetadataTarget {
                 val activeModule = ModernXposedRuntime.activeModule()
@@ -299,17 +268,7 @@ object AppleMusicHostFactory {
                         module = activeModule,
                         application = application,
                         classLoader = classLoader,
-                        region = settings.regionSelection,
-                        overrideAccountLanguage = settings.overrideAccountLanguage,
-                        restoreCjkOriginalMetadata = settings.restoreCjkOriginalMetadata,
-                        localizedMetadataCache = settings.localizedMetadataCache,
-                        // Live read: the settings page can clear the index at any
-                        // time, so the runtime must not snapshot the generation.
-                        metadataCacheClearSignal = { config.metadataCacheClearGeneration() },
-                        // Live read too: HLE re-reads its three metadata controls on every
-                        // call, so the runtime polls this reader instead of keeping the
-                        // values that happened to be on disk when the hook was installed.
-                        metadataConfiguration = { config.metadataConfiguration() },
+                        mode = settings.titleCorrectionMode,
                     ).install()
                 }.getOrElse { error ->
                     ModernXposedRuntime.log("HLE metadata runtime install failed", error)

@@ -73,6 +73,7 @@ class ModuleSettingsSchemaTest {
                 disableEditorialVideoOnTablet = true,
                 phoneLiquidGlassEnabled = false,
                 futureBlurEnabled = true,
+                cjkKaraokeAnimationEnabled = true,
                 navigationCompensationEnabled = false,
                 lyricBlurRadiusOffsetPx = 0,
                 schemaVersion = ModuleConstants.CONFIG_SCHEMA_VERSION,
@@ -110,16 +111,10 @@ class ModuleSettingsSchemaTest {
                 "phone_liquid_glass_mini_rebound_percent" to 100,
                 "phone_liquid_glass_mini_sink_bounce_dp" to 4,
                 "future_blur_enabled" to false,
-                "lyrics_lightweight_mode" to false,
-                "lyrics_typography_text_size_offset_sp" to 0,
-                "lyrics_typography_line_spacing_offset_dp" to 0,
-                "lyrics_typography_font_weight" to 0,
-                "lyrics_typography_inline_pronunciation_alignment" to "centered",
                 "cjk_karaoke_animation_enabled" to true,
                 "lyrics_pronunciation_enabled" to true,
                 "lyric_effects_optimization_enabled" to false,
                 "lyric_line_spring_enabled" to false,
-                "lyric_effects_optimization_enabled" to true,
                 "navigation_compensation_enabled" to false,
                 "force_cellular_data_entry_enabled" to false,
                 "startup_page_prewarm_enabled" to true,
@@ -176,7 +171,6 @@ class ModuleSettingsSchemaTest {
             legacyValues = mapOf(
                 "dual_pane_enabled" to false,
                 "phone_liquid_glass_enabled" to true,
-                "lyrics_pronunciation_enabled" to false,
             ),
         )
 
@@ -196,16 +190,10 @@ class ModuleSettingsSchemaTest {
                 "phone_liquid_glass_mini_rebound_percent" to 100,
                 "phone_liquid_glass_mini_sink_bounce_dp" to 4,
                 "future_blur_enabled" to true,
-                "lyrics_lightweight_mode" to false,
-                "lyrics_typography_text_size_offset_sp" to 0,
-                "lyrics_typography_line_spacing_offset_dp" to 0,
-                "lyrics_typography_font_weight" to 0,
-                "lyrics_typography_inline_pronunciation_alignment" to "centered",
                 "cjk_karaoke_animation_enabled" to true,
                 "lyrics_pronunciation_enabled" to true,
                 "lyric_effects_optimization_enabled" to false,
                 "lyric_line_spring_enabled" to false,
-                "lyric_effects_optimization_enabled" to true,
                 "navigation_compensation_enabled" to false,
                 "force_cellular_data_entry_enabled" to false,
                 "startup_page_prewarm_enabled" to true,
@@ -312,12 +300,12 @@ class ModuleSettingsSchemaTest {
     }
 
     @Test
-    fun `schema 18 upgrade preserves the legacy lyrics opt out and saved LLM configuration`() {
+    fun `schema 18 upgrades with saved LLM configuration and preserves thinking type`() {
         val upgraded = ModuleSettingsSchema.upgrade(
             storedValues = mapOf(
                 "schema_version" to 18,
                 "dual_pane_enabled" to false,
-                "lyric_effects_optimization_enabled" to false,
+                "lyric_effects_optimization_enabled" to true,
                 "llm_lyrics_enabled" to true,
                 "llm_lyrics_base_url" to "https://example.test/v1",
                 "llm_lyrics_api_key" to "test-api-key",
@@ -332,7 +320,7 @@ class ModuleSettingsSchemaTest {
 
         assertEquals(ModuleConstants.CONFIG_SCHEMA_VERSION, upgraded["schema_version"])
         assertEquals(false, upgraded["dual_pane_enabled"])
-        assertEquals(false, upgraded["lyric_effects_optimization_enabled"])
+        assertEquals(true, upgraded["lyric_effects_optimization_enabled"])
         assertEquals(true, upgraded["llm_lyrics_enabled"])
         assertEquals("https://example.test/v1", upgraded["llm_lyrics_base_url"])
         assertEquals("test-api-key", upgraded["llm_lyrics_api_key"])
@@ -408,6 +396,7 @@ class ModuleSettingsSchemaTest {
                 disableEditorialVideoOnTablet = false,
                 phoneLiquidGlassEnabled = false,
                 futureBlurEnabled = false,
+                cjkKaraokeAnimationEnabled = true,
                 navigationCompensationEnabled = false,
                 lyricBlurRadiusOffsetPx = 0,
                 schemaVersion = ModuleConstants.CONFIG_SCHEMA_VERSION,
@@ -1217,6 +1206,29 @@ class ModuleSettingsSchemaTest {
         assertEquals(
             true,
             ModuleSettingsSchema.decode(encoded).navigationCompensationEnabled,
+        )
+    }
+
+    @Test
+    fun `cjk karaoke animation defaults on and round trips`() {
+        assertEquals(
+            true,
+            ModuleSettingsSchema.decode(emptyMap<String, Any?>()).cjkKaraokeAnimationEnabled,
+        )
+        assertEquals(
+            true,
+            ModuleSettingsSchema.decode(
+                mapOf("cjk_karaoke_animation_enabled" to "not-a-boolean"),
+            ).cjkKaraokeAnimationEnabled,
+        )
+
+        val encoded = ModuleSettingsSchema.encodeOrdinarySettings(
+            ModuleSettings(cjkKaraokeAnimationEnabled = false),
+        )
+        assertEquals(false, encoded["cjk_karaoke_animation_enabled"])
+        assertEquals(
+            false,
+            ModuleSettingsSchema.decode(encoded).cjkKaraokeAnimationEnabled,
         )
     }
 

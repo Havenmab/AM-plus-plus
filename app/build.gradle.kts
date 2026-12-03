@@ -1,8 +1,32 @@
+import com.android.build.api.artifact.SingleArtifact
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+@CacheableTask
+abstract class FilterGlasmioAssets @Inject constructor(
+    private val files: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val mergedAssets: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val packagedAssets: DirectoryProperty
+
+    @TaskAction
+    fun filter() {
+        files.sync {
+            from(mergedAssets)
+            into(packagedAssets)
+            // Glasmio 0.1.5 looks up this catalog in Apple Music's application context.
+            exclude("glasmio/sfcompose/**")
+        }
+    }
 }
 
 val releaseSigningPropertiesFile = rootProject.file("keystore.properties")
@@ -76,6 +100,14 @@ android {
             merges += "META-INF/xposed/*"
         }
     }
+}
+
+androidComponents.onVariants { variant ->
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val filterGlasmioAssets = tasks.register<FilterGlasmioAssets>("filter${variantName}GlasmioAssets")
+    variant.artifacts.use(filterGlasmioAssets)
+        .wiredWithDirectories(FilterGlasmioAssets::mergedAssets, FilterGlasmioAssets::packagedAssets)
+        .toTransform(SingleArtifact.ASSETS)
 }
 
 dependencies {

@@ -19,6 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -228,26 +231,29 @@ internal class FragmentTopBarGlass(
         private var islandWidth = 0
         private var backCenter: Int? = null
         private var backConfiguration: Configuration? = null
+        private var toolbarRoot: LayoutCoordinates? = null
         val glass = GlassHostView(context, bleedDp = 32, traceName = "AM++/topBar", retainTouchStream = true).apply {
             contentAlpha = .001f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             content {
                 val owner = LocalView.current
-                val liveBackdrop = remember(owner) { backdrop.forSlidingSurface(owner) { false } }
+                val liveBackdrop = remember(owner) { backdrop.forToolbar(owner) { toolbarRoot } }
                 CompositionLocalProvider(
                     LocalConfiguration provides configuration,
                     LocalDensity provides Density(configuration.densityDpi / 160f, configuration.fontScale),
                     LocalLayoutDirection provides if (configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
                         LayoutDirection.Rtl else LayoutDirection.Ltr,
                 ) {
-                    TopBarActionCluster(actions, liveBackdrop, Modifier.drawWithContent {
+                    TopBarActionCluster(actions, liveBackdrop, Modifier.onGloballyPositioned {
+                        toolbarRoot = it.findRootCoordinates()
+                    }.drawWithContent {
                         drawContent()
                         if (!drawn && size.width > 1 && size.height > 1 && backdrop.ready) {
                             drawn = true
                             root.postInvalidateOnAnimation()
                         }
                     }, buttonSize = sizeDp, accent = accent, adaptiveForeground = adaptiveForeground,
-                        menu = menu, menuBackdrop = backdrop, alignEnd = alignEnd,
+                        menu = menu, alignEnd = alignEnd,
                         onEmpty = { releaseEmptyCluster(this@Cluster) },
                         onAction = { action ->
                             if (replacing) actions.firstOrNull { it.anchor === action.anchor && it.enabled }

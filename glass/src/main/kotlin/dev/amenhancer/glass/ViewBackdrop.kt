@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.unit.Density
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import kotlin.math.abs
@@ -76,13 +77,20 @@ class ViewBackdrop(
         ) = drawHostBackdrop(density, coordinates, owner, isSliding())
     }
 
-    /** Compose Popup has its own window, so bridge it to the page through screen coordinates. */
-    fun forPopup(): Backdrop = object : Backdrop by this {
+    /** Share the page between a moving Android toolbar island and its Compose Popup. */
+    fun forToolbar(owner: View, toolbarRoot: () -> LayoutCoordinates?): Backdrop = object : Backdrop by this {
         override fun DrawScope.drawBackdrop(
             density: Density,
             coordinates: LayoutCoordinates?,
             layerBlock: (GraphicsLayerScope.() -> Unit)?,
-        ) = drawHostBackdrop(density, coordinates, popup = true)
+        ) {
+            if (coordinates == null || !coordinates.isAttached) return
+            if (coordinates.findRootCoordinates() === toolbarRoot()) {
+                drawHostBackdrop(density, coordinates, owner)
+            } else {
+                drawHostBackdrop(density, coordinates, popup = true)
+            }
+        }
     }
 
     fun start() {

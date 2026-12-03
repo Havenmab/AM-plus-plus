@@ -37,7 +37,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.amenhancer.glass.ViewBackdrop
 import dev.amenhancer.module.R
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -68,7 +67,6 @@ internal fun TopBarActionCluster(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     menu: TopBarMenuPresenter,
-    menuBackdrop: ViewBackdrop,
     buttonSize: Dp = 44.dp,
     accent: Color = ToolbarAccent,
     foreground: Color? = null,
@@ -96,7 +94,8 @@ internal fun TopBarActionCluster(
                     )
                 }
             }
-            TopBarActionMenus(menu, menuBackdrop, accent, foreground, symbolTypeface)
+            // The morph begins by sampling the anchor's backdrop from the popup window.
+            TopBarActionMenus(menu, backdrop, accent, foreground, symbolTypeface)
         }
     }
 }
@@ -210,7 +209,7 @@ internal class TopBarMenuPresenter {
 @Composable
 private fun TopBarActionMenus(
     presenter: TopBarMenuPresenter,
-    backdrop: ViewBackdrop,
+    backdrop: Backdrop,
     accent: Color = ToolbarAccent,
     foreground: Color? = null,
     symbolTypeface: Typeface? = null,
@@ -232,8 +231,7 @@ private fun TopBarActionMenus(
             if (!anchor.isAttachedToWindow) presenter.dismiss(request)
             onDispose { anchor.removeOnAttachStateChangeListener(listener) }
         }
-        val popupBackdrop = remember(backdrop) { backdrop.forPopup() }
-        TopBarGlassTheme(popupBackdrop, accent, foreground, false, symbolTypeface) {
+        TopBarGlassTheme(backdrop, accent, foreground, false, symbolTypeface) {
             val title = request.menu.title?.toString()?.takeIf(String::isNotBlank)
             val items = request.menu.items
             if (items.any { it.children.isNotEmpty() }) {
@@ -246,7 +244,7 @@ private fun TopBarActionMenus(
                     collapsedDescription = stringResource(R.string.top_bar_menu_collapsed),
                     // Glasmio invokes the selected row immediately after onDismiss at the end of collapse.
                     onDismiss = { view.post { presenter.dismiss(request) } },
-                    backdrop = popupBackdrop,
+                    backdrop = backdrop,
                     menuAnchorState = request.source,
                     useAccentIcons = false,
                     headerContentHeight = if (title == null) 0.dp else 44.dp,
@@ -257,7 +255,7 @@ private fun TopBarActionMenus(
                     expanded = request.expanded,
                     onExpandedChange = { request.expanded = it },
                     itemCount = items.size + if (title == null) 0 else 1,
-                    backdrop = popupBackdrop,
+                    backdrop = backdrop,
                     menuAnchorState = request.source,
                     externalAnchorBounds = request.source.bounds,
                     exportChildBackdrop = false,

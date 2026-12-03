@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "dev.amenhancer.glass"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig { minSdk = 26 }
     buildFeatures { compose = true }
     compileOptions {
@@ -19,8 +19,8 @@ kotlin { compilerOptions {
 } }
 dependencies {
     implementation(project(":core"))
-    api("io.github.neoruaa.glasmio:glasmio-glass:0.1.4")
-    api("io.github.neoruaa.glasmio:glasmio-ui:0.1.4")
+    api("io.github.neoruaa.glasmio:glasmio-glass:0.1.5")
+    api("io.github.neoruaa.glasmio:glasmio-ui:0.1.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.lifecycle:lifecycle-runtime:2.9.4")
     implementation("androidx.savedstate:savedstate:1.3.3")

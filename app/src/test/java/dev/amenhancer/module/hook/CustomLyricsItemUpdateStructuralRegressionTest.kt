@@ -89,9 +89,10 @@ class CustomLyricsItemUpdateStructuralRegressionTest {
         assertTrue(target.contains("resultBridge.onReplacementPublished(appleMusicId)"))
         assertEquals(
             // Configured lyrics, automatic fallback, cache refresh, LLM, the native-ID
-            // selection repair, the fresh-candidate and lookup-miss re-submissions each
-            // publish through the same bridge (the merged selection pipeline owns these).
-            8,
+            // selection repair and the fresh-candidate re-submissions publish through the same
+            // bridge; upstream folded the lookup-miss re-submission into the single
+            // onLookupSettled callback, so the count is one lower than before.
+            7,
             Regex("resultBridge\\.onReplacementPublished").findAll(target).count(),
         )
         assertTrue(

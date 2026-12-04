@@ -78,7 +78,7 @@ abstract class PackageGlasmioMaterialIcons : DefaultTask() {
     }
 }
 
-val glasmioVersion = "0.1.5"
+val glasmioVersion = "0.1.6"
 // Match the Material icons version pinned by Glasmio's Compose BOM.
 val materialIconsVersion = "1.7.8"
 val glasmioIconConsumers by configurations.creating {

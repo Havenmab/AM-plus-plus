@@ -23,7 +23,7 @@ abstract class FilterGlasmioAssets @Inject constructor(
         files.sync {
             from(mergedAssets)
             into(packagedAssets)
-            // Glasmio 0.1.5 looks up this catalog in Apple Music's application context.
+            // Glasmio looks up this catalog in Apple Music's application context.
             exclude("glasmio/sfcompose/**")
         }
     }

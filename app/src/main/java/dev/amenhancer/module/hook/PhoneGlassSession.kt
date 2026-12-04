@@ -136,7 +136,6 @@ internal open class PhoneGlassSession(
     private var hierarchyDirty = false
     protected var glassSettings = config.settings()
         private set
-        private set
     protected open val pageToolbarNeedsBackdrop: Boolean get() = false
     protected open val pageToolbarMenuOpen: Boolean get() = false
     private val barCollapse = GlassBarCollapseController(activity, hostBinding,

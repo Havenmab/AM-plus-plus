@@ -230,7 +230,7 @@ private fun TopBarActionMenus(
             if (!anchor.isAttachedToWindow) presenter.dismiss(request)
             onDispose { anchor.removeOnAttachStateChangeListener(listener) }
         }
-        TopBarGlassTheme(backdrop, accent, foreground, false, symbolTypeface) {
+        TopBarGlassTheme(backdrop, accent, foreground, symbolTypeface) {
             val title = request.menu.title?.toString()?.takeIf(String::isNotBlank)
             val items = request.menu.items
             if (items.any { it.children.isNotEmpty() }) {

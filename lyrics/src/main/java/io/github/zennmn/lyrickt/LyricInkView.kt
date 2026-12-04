@@ -277,6 +277,11 @@ internal class LyricInkView(
     private val glyphLineClip = Path()
     private val glyphBounds = RectF()
     private val blocks = ArrayList<Block>(6)
+
+    /** Temporary probe accessor. */
+    internal fun debugBlocks(): List<String> = blocks.map {
+        (if (it.pronunciation) "P" else "M") + "[" + it.text + "]@" + it.y.toInt() + "h" + it.layout.height
+    }
     private var keepGlyphTextures = false
     private var mainSweep: LyricSweepTrack? = null
     private var backingSweep: LyricSweepTrack? = null

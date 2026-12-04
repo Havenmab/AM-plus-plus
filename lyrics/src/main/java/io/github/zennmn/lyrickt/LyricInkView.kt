@@ -396,6 +396,11 @@ internal class LyricInkView(
         isStatic = timing == "None"
         showTranslation = hasTranslation && translation
         showPronunciation = hasPronunciation && pronunciation
+        println(
+            "AMPP-BIND timing=" + timing + " hasPron=" + hasPronunciation + " showPron=" + showPronunciation +
+                " mainPron=[" + (line?.main?.pronunciation ?: "").take(14) + "]" +
+                " bgPron=[" + (line?.background?.pronunciation ?: "").take(14) + "]",
+        )
         lyricFontWeight = fontWeight
         this.backgroundAbove = backgroundAbove
         hasBackground = line?.background?.let { voice ->
@@ -1488,6 +1493,7 @@ internal class LyricInkView(
                 addText(voice.translation, size, backing,
                     annotationWeight, translation = true, rightAligned = rightAligned)
             }
+            println("AMPP-VOICE backing=" + backing + " isWord=" + isWord + " paired=" + paired + " showPron=" + showPronunciation + " pron=[" + voice.pronunciation.take(14) + "]")
             if (!paired && showPronunciation && voice.pronunciation.isNotBlank()) {
                 val size = resolvedPronunciationTextSize(backing)
                 if (isStatic) y += dp(staticAnnotationMargin)

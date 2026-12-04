@@ -15,15 +15,18 @@ class ReadingProbeTest {
         val xml = requireNotNull(javaClass.classLoader?.getResourceAsStream("ttml/807049254.ttml"))
             .bufferedReader().readText()
         val song = TtmlLyricsParser.parse(xml)
+        val prepared = NativeLyricsView.prepareSong(song)
         val report = buildString {
             append("timing=").append(song.timing).append('\n')
-            for ((i, line) in song.lines.withIndex()) {
-                if (i > 5) break
+            for (i in 0..5) {
+                val parsed = song.lines[i]
+                val kept = prepared.document.lines[i]
                 append(i)
-                append(" main.pron=[").append(line.main.pronunciation).append(']')
-                append(" tokens=").append(line.main.tokens.size)
-                append(" withReadings=").append(line.main.tokens.count { it.pronunciation.isNotBlank() })
-                append(" bg.pron=[").append(line.background.pronunciation).append(']')
+                append(" parsed.pron=[").append(parsed.main.pronunciation.take(18)).append(']')
+                append(" kept.pron=[").append(kept.main.pronunciation.take(18)).append(']')
+                append(" kept.tokens=").append(kept.main.tokens.size)
+                append(" kept.withReadings=").append(kept.main.tokens.count { it.pronunciation.isNotBlank() })
+                append(" kept.bg=[").append(kept.background.pronunciation.take(14)).append(']')
                 append('\n')
             }
         }

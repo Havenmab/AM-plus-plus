@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ReadingProbeTest {
     @Test
-    fun probe() = runBlocking {
+    fun probe(): Unit = runBlocking {
         val xml = requireNotNull(javaClass.classLoader?.getResourceAsStream("ttml/807049254.ttml"))
             .bufferedReader().readText()
         val song = TtmlLyricsParser.parse(xml)

@@ -69,12 +69,10 @@ fun PhoneGlassNavigation(
     backdrop: Backdrop,
     onSelect: (Int) -> Int,
     panelHeight: Dp,
-    panelBlur: Dp,
     collapseProgress: (() -> Float)? = null,
     onExpandRequest: (() -> Unit)? = null,
     collapseReboundScale: Float = 1f,
     expandReboundScale: Float = 1f,
-    adaptiveForeground: Boolean = true,
 ) {
     val selectedTab = tabs.firstOrNull { it.id == selectedId } ?: return
     if (tabs.size < 2) return
@@ -97,7 +95,7 @@ fun PhoneGlassNavigation(
     val colors = remember(foreground, accent) {
         defaultGlassColors(isDark = foreground.luminance() >= .5f, accent = accent).copy(content = foreground)
     }
-    val appearance = LocalGlassAppearance.current.copy(adaptiveColorScheme = adaptiveForeground)
+    val appearance = LocalGlassAppearance.current
     val nativeItems = remember(tabs) {
         if (tabs.all { it.enabled && it.symbol != null } &&
             tabs.mapNotNull(GlassTab::symbol).distinct().size == tabs.size) {
@@ -151,7 +149,7 @@ fun PhoneGlassNavigation(
             } else {
                 // The published bar only has SF symbol slots and no individual disabled state.
                 PhoneNavigationMenu(
-                    tabs, selectedTab, compactHome, backdrop, panelBlur, compact, onSelect, onExpandRequest,
+                    tabs, selectedTab, compactHome, backdrop, compact, onSelect, onExpandRequest,
                     Modifier.align(Alignment.TopStart).controlFrame(
                         readWidth = { controls.value.capsuleWidth }, readControls = { controls.value },
                     ),
@@ -243,7 +241,6 @@ private fun PhoneNavigationMenu(
     selected: GlassTab,
     compactHome: GlassTab?,
     backdrop: Backdrop,
-    panelBlur: Dp,
     compact: Boolean,
     onSelect: (Int) -> Int,
     onExpand: (() -> Unit)?,
@@ -254,7 +251,6 @@ private fun PhoneNavigationMenu(
         backdrop = backdrop,
         shape = Capsule(),
         style = GlassSurfaceStyle.Navigation,
-        frostRadius = panelBlur.takeUnless { it == GlassPolicy.PANEL_BLUR_DP.dp },
         onClick = onExpand.takeIf { compact },
     ) {
         val colors = LocalGlassColors.current

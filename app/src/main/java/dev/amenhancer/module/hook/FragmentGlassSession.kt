@@ -53,7 +53,6 @@ internal class FragmentGlassSession(
     private var state by mutableStateOf(initial)
     private var navSnapshot by mutableStateOf(surface.navigation.snapshot())
     private var configuration by mutableStateOf(Configuration(activity.resources.configuration))
-    private var blurDp by mutableIntStateOf(config.settings().phoneLiquidGlassPanelBlurDp)
     private val gate = NavigationRenderGate()
     private var geometryReady = false
     private var activated = false
@@ -94,7 +93,7 @@ internal class FragmentGlassSession(
         content {
             HostConfiguration {
                 FragmentGlassNavigation(navSnapshot, backdrop, Color(state.foregroundColor), Color(state.accentColor),
-                    blurDp, { id ->
+                    { id ->
                         runCatching { acceptNavigation(surface.navigation.select(id)); navSnapshot.selectedId }
                             .getOrElse { fail(it); null }
                     }, { geometryReady = it }, { revision -> gate.drawn(revision) },
@@ -146,7 +145,6 @@ internal class FragmentGlassSession(
             nextConfigCheck = now + 500L
             val settings = config.settings()
             if (!settings.phoneLiquidGlassEnabled) { close(); return }
-            blurDp = ModuleSettings.normalizePhoneLiquidGlassPanelBlurDp(settings.phoneLiquidGlassPanelBlurDp)
         }
         if (configuration != activity.resources.configuration) configuration = Configuration(activity.resources.configuration)
         state = snapshot
@@ -219,7 +217,7 @@ internal class FragmentGlassSession(
                         drawContent()
                         miniDrawn = backdrop.ready
                     }) {
-                        NativeLiquidButton(backdrop, miniInput, miniExpansion, panelBlur = blurDp.dp,
+                        NativeLiquidButton(backdrop, miniInput, miniExpansion,
                             miniHeightDp = miniHeightDp) { sx, sy, x, y ->
                             if (!closed && state.expansion <= .01f && miniIdentity === mini)
                                 transformOwner?.apply(sx, sy, x, y)

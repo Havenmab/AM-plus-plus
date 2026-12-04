@@ -53,7 +53,6 @@ fun NativeLiquidButton(
     backdrop: Backdrop,
     input: NativeButtonInput,
     expansion: Float = 0f,
-    panelBlur: Dp = GlassPolicy.PANEL_BLUR_DP.dp,
     miniHeightDp: Int = GlassPolicy.MINI_HEIGHT_DP,
     sampleForeground: Boolean = true,
     /** Opt-in: receives the material foreground, or null before a sample and while expanded. */
@@ -66,7 +65,6 @@ fun NativeLiquidButton(
     val shape = remember(expansion, capsuleShape, miniHeightDp) {
         if (expansion == 0f) capsuleShape else RoundedCornerShape(lerp(miniHeightDp / 2f, 24f, expansion).dp)
     }
-    val frostRadius = panelBlur.takeIf { it != GlassPolicy.PANEL_BLUR_DP.dp }
 
     // Sample the finished glass only while native mini text is visible over the material.
     val contrast = rememberGlassTextContrast(onForegroundColor != null && expansion == 0f)
@@ -147,7 +145,6 @@ fun NativeLiquidButton(
                 backdrop = backdrop,
                 shape = shape,
                 style = GlassSurfaceStyle.Navigation,
-                frostRadius = frostRadius,
                 exportedBackdrop = exportedMaterial,
                 pressHighlight = press,
                 cancelPressFeedback = transitioning,

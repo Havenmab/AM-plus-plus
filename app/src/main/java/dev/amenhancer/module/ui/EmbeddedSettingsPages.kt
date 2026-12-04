@@ -649,14 +649,6 @@ private fun EmbeddedSettingsHost.EmbeddedSettingsCategory(
                     summary = localizedText(ModuleText.BOTTOM_BAR_HEIGHT_SUMMARY),
                     defaultValue = GlassPolicy.BOTTOM_DP,
                 ) { value -> onEdit { it.copy(phoneLiquidGlassBottomGapDp = value) } }
-                EmbeddedSettingRange(
-                    title = localizedText(ModuleText.BOTTOM_BAR_BLUR),
-                    value = settings.phoneLiquidGlassPanelBlurDp,
-                    range = ModuleSettings.MIN_PHONE_LIQUID_GLASS_PANEL_BLUR_DP..ModuleSettings.MAX_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
-                    unit = " dp",
-                    summary = localizedText(ModuleText.BOTTOM_BAR_BLUR_SUMMARY),
-                    defaultValue = GlassPolicy.PANEL_BLUR_DP.toInt(),
-                ) { value -> onEdit { it.copy(phoneLiquidGlassPanelBlurDp = value) } }
             }
         }
         EmbeddedSettingsPage.TITLE_REGION -> {

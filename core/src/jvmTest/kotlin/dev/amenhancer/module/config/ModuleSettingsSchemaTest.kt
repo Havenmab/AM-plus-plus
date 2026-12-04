@@ -104,7 +104,6 @@ class ModuleSettingsSchemaTest {
                 "disable_editorial_video_on_tablet" to false,
                 "phone_liquid_glass_enabled" to true,
                 "phone_liquid_glass_bottom_gap_dp" to 16,
-                "phone_liquid_glass_panel_blur_dp" to 4,
                 "phone_liquid_glass_collapse_enabled" to true,
                 "phone_liquid_glass_tablet_collapse_enabled" to false,
                 "phone_liquid_glass_collapse_rebound_percent" to 35,
@@ -185,7 +184,6 @@ class ModuleSettingsSchemaTest {
                 "disable_editorial_video_on_tablet" to true,
                 "phone_liquid_glass_enabled" to true,
                 "phone_liquid_glass_bottom_gap_dp" to 16,
-                "phone_liquid_glass_panel_blur_dp" to 4,
                 "phone_liquid_glass_collapse_enabled" to true,
                 "phone_liquid_glass_tablet_collapse_enabled" to false,
                 "phone_liquid_glass_collapse_rebound_percent" to 35,
@@ -491,16 +489,13 @@ class ModuleSettingsSchemaTest {
     fun `liquid glass extras default to the shipped geometry and round trip`() {
         val defaults = ModuleSettingsSchema.decode(emptyMap<String, Any?>())
         assertEquals(16, defaults.phoneLiquidGlassBottomGapDp)
-        assertEquals(4, defaults.phoneLiquidGlassPanelBlurDp)
 
         val encoded = ModuleSettingsSchema.encodeOrdinarySettings(
-            ModuleSettings(phoneLiquidGlassBottomGapDp = 32, phoneLiquidGlassPanelBlurDp = 12),
+            ModuleSettings(phoneLiquidGlassBottomGapDp = 32),
         )
         assertEquals(32, encoded["phone_liquid_glass_bottom_gap_dp"])
-        assertEquals(12, encoded["phone_liquid_glass_panel_blur_dp"])
         val decoded = ModuleSettingsSchema.decode(encoded)
         assertEquals(32, decoded.phoneLiquidGlassBottomGapDp)
-        assertEquals(12, decoded.phoneLiquidGlassPanelBlurDp)
     }
 
     @Test
@@ -516,18 +511,6 @@ class ModuleSettingsSchemaTest {
             ModuleSettingsSchema.decode(
                 mapOf("phone_liquid_glass_bottom_gap_dp" to -1),
             ).phoneLiquidGlassBottomGapDp,
-        )
-        assertEquals(
-            ModuleSettings.MAX_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
-            ModuleSettingsSchema.decode(
-                mapOf("phone_liquid_glass_panel_blur_dp" to 99),
-            ).phoneLiquidGlassPanelBlurDp,
-        )
-        assertEquals(
-            ModuleSettings.MIN_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
-            ModuleSettingsSchema.decode(
-                mapOf("phone_liquid_glass_panel_blur_dp" to -5),
-            ).phoneLiquidGlassPanelBlurDp,
         )
         assertEquals(
             16,

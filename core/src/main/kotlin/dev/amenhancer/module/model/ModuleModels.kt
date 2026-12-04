@@ -10,11 +10,8 @@ data class ModuleSettings(
     /** Legacy storage key; Editorial Video suppression now follows dualPaneEnabled. */
     val disableEditorialVideoOnTablet: Boolean = true,
     val phoneLiquidGlassEnabled: Boolean = false,
-    /** Chooses black or white glass foregrounds from the sampled material. */
     /** Distance in dp between the bottom-bar capsule and the screen bottom; glass-gated. */
     val phoneLiquidGlassBottomGapDp: Int = EnhancementDefaults.GLASS_BOTTOM_DP,
-    /** Backdrop blur radius in dp shared by the nav panel and the mini-player. */
-    val phoneLiquidGlassPanelBlurDp: Int = EnhancementDefaults.GLASS_PANEL_BLUR_DP.toInt(),
     /**
      * Collapses the bottom bar and mini player while the page scrolls down, detaching the
      * search tab into its own control. Read live, so it needs no host restart.
@@ -253,8 +250,6 @@ data class ModuleSettings(
         const val MAX_APPLE_MUSIC_DPI = 640
         const val MIN_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP = 0
         const val MAX_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP = 48
-        const val MIN_PHONE_LIQUID_GLASS_PANEL_BLUR_DP = 0
-        const val MAX_PHONE_LIQUID_GLASS_PANEL_BLUR_DP = 24
         const val MIN_PHONE_LIQUID_GLASS_COLLAPSE_REBOUND_PERCENT = 0
         const val MAX_PHONE_LIQUID_GLASS_COLLAPSE_REBOUND_PERCENT = 200
         const val MIN_PHONE_LIQUID_GLASS_EXPAND_REBOUND_PERCENT = 0
@@ -341,9 +336,6 @@ data class ModuleSettings(
 
         fun normalizePhoneLiquidGlassBottomGapDp(value: Int): Int =
             value.coerceIn(MIN_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP, MAX_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP)
-
-        fun normalizePhoneLiquidGlassPanelBlurDp(value: Int): Int =
-            value.coerceIn(MIN_PHONE_LIQUID_GLASS_PANEL_BLUR_DP, MAX_PHONE_LIQUID_GLASS_PANEL_BLUR_DP)
 
         fun normalizePhoneLiquidGlassCollapseReboundPercent(value: Int): Int =
             value.coerceIn(

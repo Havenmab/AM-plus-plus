@@ -107,7 +107,6 @@ internal fun FragmentGlassNavigation(
     backdrop: Backdrop,
     foreground: Color,
     accent: Color,
-    blurDp: Int,
     select: (Int) -> Int?,
     onGeometry: (Boolean) -> Unit,
     onDrawn: (Long) -> Unit,
@@ -134,7 +133,6 @@ internal fun FragmentGlassNavigation(
             FragmentTabletNavigation(tabs, checkNotNull(snapshot.selectedId), accent, foreground, backdrop,
                 onSelect = { id -> select(id) ?: snapshot.selectedId ?: id },
                 panelHeight = if (panelHeightPx > 1) with(density) { panelHeightPx.toDp() } else 56.dp,
-                panelBlur = blurDp.dp,
                 drawerIcon = drawer, drawerDescription = ModuleText.OPEN_SIDEBAR.text(), onDrawer = onDrawer,
                 hostContext = hostContext)
         }
@@ -237,7 +235,7 @@ internal fun FragmentGlassNavigation(
                     scope.launch { press.snapTo(0f) }
                 }
             }
-            .glasmioNavigationMaterial(backdrop, capsule, material, blurDp.dp, 24.dp) { press.value }
+            .glasmioNavigationMaterial(backdrop, capsule, material, GlassPolicy.PANEL_BLUR_DP.dp, 24.dp) { press.value }
             .clip(capsule).then(highlight.modifier))
         Box(Modifier.absoluteOffset { IntOffset((center.value - width.value / 2).roundToInt(), 4.dp.roundToPx()) }
             .layout { measurable, constraints ->
@@ -247,7 +245,7 @@ internal fun FragmentGlassNavigation(
             }
             .height(with(density) { (panelHeight - 8.dp.toPx()).coerceAtLeast(1f).toDp() })
             .graphicsLayer { scaleX = 1f + .08f * press.value; scaleY = 1f + .08f * press.value }
-            .glasmioNavigationMaterial(backdrop, capsule, accent.copy(alpha = .14f), blurDp.dp, 12.dp))
+            .glasmioNavigationMaterial(backdrop, capsule, accent.copy(alpha = .14f), GlassPolicy.PANEL_BLUR_DP.dp, 12.dp))
         Canvas(Modifier.fillMaxSize().drawWithContent {
             drawContent()
             if (geometryReady) drawn.value(snapshot.revision)
@@ -296,12 +294,10 @@ internal fun FragmentTabletNavigation(
     backdrop: Backdrop,
     onSelect: (Int) -> Int,
     panelHeight: Dp,
-    panelBlur: Dp,
     drawerIcon: Drawable?,
     drawerDescription: String,
     onDrawer: (() -> Unit)?,
     hostContext: Context,
-    adaptiveForeground: Boolean = false,
 ) {
     if (tabs.size < 2 || tabs.none { it.id == selectedId } || tabs.map { it.id }.distinct().size != tabs.size) return
     val search = tabs.last().takeIf { it.isSearch && tabs.count(GlassTab::isSearch) == 1 }
@@ -309,7 +305,7 @@ internal fun FragmentTabletNavigation(
     val colors = remember(accent, foreground) {
         defaultGlassColors(isDark = foreground.luminance() >= .5f, accent = accent).copy(content = foreground)
     }
-    val appearance = LocalGlassAppearance.current.copy(adaptiveColorScheme = adaptiveForeground)
+    val appearance = LocalGlassAppearance.current
 
     CompositionLocalProvider(LocalGlassColors provides colors, LocalGlassAppearance provides appearance) {
         val material = rememberGlassMaterialContext()
@@ -359,7 +355,7 @@ internal fun FragmentTabletNavigation(
                 } else {
                     TabletNavigationFallback(tabs, selectedId, backdrop, onSelect,
                         maxWidth, minOf(maxHeight, panelHeight * GlassPolicy.TABLET_NAV_HEIGHT_FRACTION),
-                        panelBlur, drawerIcon, drawerDescription, onDrawer, sampling)
+                        drawerIcon, drawerDescription, onDrawer, sampling)
                 }
             }
         }
@@ -392,7 +388,6 @@ private fun TabletNavigationFallback(
     onSelect: (Int) -> Int,
     availableWidth: Dp,
     height: Dp,
-    panelBlur: Dp,
     drawerIcon: Drawable?,
     drawerDescription: String,
     onDrawer: (() -> Unit)?,
@@ -424,7 +419,6 @@ private fun TabletNavigationFallback(
         backdrop = backdrop,
         shape = Capsule(),
         style = GlassSurfaceStyle.Navigation,
-        frostRadius = panelBlur.takeUnless { it == GlassPolicy.PANEL_BLUR_DP.dp },
     ) {
         val colors = LocalGlassColors.current
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {

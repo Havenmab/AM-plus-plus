@@ -181,7 +181,7 @@ internal class FragmentPhoneGlassSession(
     }
 
     private fun refreshToolbar() {
-        pageToolbar?.updateEnvironment(progress <= .001f, toolbarAccent, adaptiveForeground)
+        pageToolbar?.updateEnvironment(progress <= .001f, toolbarAccent)
     }
 }
 

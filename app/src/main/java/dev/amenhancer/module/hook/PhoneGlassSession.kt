@@ -136,8 +136,6 @@ internal open class PhoneGlassSession(
     private var hierarchyDirty = false
     protected var glassSettings = config.settings()
         private set
-    /** The adaptive colour scheme is gone: glass text keeps the colour the module picks. */
-    protected var adaptiveForeground by mutableStateOf(false)
         private set
     protected open val pageToolbarNeedsBackdrop: Boolean get() = false
     protected open val pageToolbarMenuOpen: Boolean get() = false
@@ -155,7 +153,6 @@ internal open class PhoneGlassSession(
     // AM++: user-adjustable glass lift/material, captured with the session so every
     // height consumer (frame, content padding, peek) agrees within a frame.
     protected var bottomGapDp = GlassPolicy.BOTTOM_DP
-    private var navBlurDp = GlassPolicy.PANEL_BLUR_DP.toInt()
     /** Capsule geometry shared by every occupied-height consumer; a diverging form overrides this. */
     protected open val geometry: GlassGeometry get() = GlassGeometry.Phone
 
@@ -279,7 +276,6 @@ internal open class PhoneGlassSession(
         }
         if (navGlass == null) {
             bottomGapDp = ModuleSettings.normalizePhoneLiquidGlassBottomGapDp(glassSettings.phoneLiquidGlassBottomGapDp)
-            navBlurDp = ModuleSettings.normalizePhoneLiquidGlassPanelBlurDp(glassSettings.phoneLiquidGlassPanelBlurDp)
             hostRoot = resolveBottomNavigationRoot() ?: return
             val frame = find(ChromeResource.BOTTOM_NAVIGATION_TABS_FRAME) as? FrameLayout ?: return
             val nav = find(ChromeResource.BOTTOM_NAVIGATION) ?: return
@@ -326,13 +322,12 @@ internal open class PhoneGlassSession(
                         else bg.forSlidingSurface(owner) { frame.translationY != 0f }
                     }
                     PhoneGlassNavigation(tabs, selectedId, accent, foreground, navigationBackdrop, ::selectTab,
-                        panelBlur = navBlurDp.dp, panelHeight = geometry.navHeightDp.dp,
+                        panelHeight = geometry.navHeightDp.dp,
                         // A null progress keeps legacy and tablet navigation in its expanded layout.
                         collapseProgress = if (barCollapse.hasPresentation) ::collapseProgress else null,
                         onExpandRequest = barCollapse::expand,
                         collapseReboundScale = barCollapse.appearance.collapseReboundScale,
-                        expandReboundScale = barCollapse.appearance.expandReboundScale,
-                        adaptiveForeground = adaptiveForeground)
+                        expandReboundScale = barCollapse.appearance.expandReboundScale)
                 }
             }
             val navSlot = capsuleMarginsPx(frame.width, mini = false)
@@ -374,7 +369,7 @@ internal open class PhoneGlassSession(
                     val miniForegroundSink: ((Color?) -> Unit)? = if (miniForegroundEnabled) {
                         { color -> if (miniForegroundEnabled && miniGlass === glass) miniForeground?.apply(color) }
                     } else null
-                    NativeLiquidButton(miniBackdrop, input, glassExpansion, panelBlur = navBlurDp.dp,
+                    NativeLiquidButton(miniBackdrop, input, glassExpansion,
                         miniHeightDp = geometry.miniHeightDp,
                         sampleForeground = !barCollapse.isRunning,
                         onForegroundColor = miniForegroundSink) { sx, sy, x, y ->
@@ -808,7 +803,7 @@ internal open class PhoneGlassSession(
         glassExpansion = materialProgress
         val miniAlpha = if (!miniVisible && progress == 0f) 0f else 1f - blend(0.35f, 0.6f)
         val hideTransparentMiniGlass = miniAlpha <= 0f
-        updateMiniForeground(adaptiveForeground && foregroundActive && isCollapsed && miniVisible && backdrop?.ready == true)
+        updateMiniForeground(false)
         var revivedMiniGlass = false
         miniGlass?.let { glass ->
             if (!hideTransparentMiniGlass) {

@@ -48,7 +48,6 @@ internal class FragmentTopBarGlass(
     private var tree: ViewTreeObserver? = null
     private var configuration by mutableStateOf(Configuration(root.resources.configuration))
     private var accent by mutableStateOf(Color(0xfffa233b))
-    private var adaptiveForeground by mutableStateOf(false)
     private var foreground = true
     private var pageVisible = true
     private var pendingActions = emptyList<TopBarAction>()
@@ -108,7 +107,7 @@ internal class FragmentTopBarGlass(
         }
     }
 
-    fun updateEnvironment(pageVisible: Boolean, accent: Int, adaptiveForeground: Boolean) {
+    fun updateEnvironment(pageVisible: Boolean, accent: Int) {
         safely {
             if (this.pageVisible != pageVisible) {
                 this.pageVisible = pageVisible
@@ -116,7 +115,6 @@ internal class FragmentTopBarGlass(
                 root.invalidate()
             }
             this.accent = Color(accent)
-            this.adaptiveForeground = adaptiveForeground
         }
     }
 
@@ -252,7 +250,7 @@ internal class FragmentTopBarGlass(
                             drawn = true
                             root.postInvalidateOnAnimation()
                         }
-                    }, buttonSize = sizeDp, accent = accent, adaptiveForeground = adaptiveForeground,
+                    }, buttonSize = sizeDp, accent = accent,
                         menu = menu, alignEnd = alignEnd,
                         onEmpty = { releaseEmptyCluster(this@Cluster) },
                         onAction = { action ->

@@ -70,13 +70,12 @@ internal fun TopBarActionCluster(
     buttonSize: Dp = 44.dp,
     accent: Color = ToolbarAccent,
     foreground: Color? = null,
-    adaptiveForeground: Boolean = false,
     symbolTypeface: Typeface? = null,
     alignEnd: Boolean = false,
     onEmpty: () -> Unit = {},
     onAction: (TopBarAction) -> Unit = { it.onClick() },
 ) {
-    TopBarGlassTheme(backdrop, accent, foreground, adaptiveForeground, symbolTypeface) {
+    TopBarGlassTheme(backdrop, accent, foreground, symbolTypeface) {
         Box(modifier.fillMaxSize()) {
             TopBarActionLayout(actions, buttonSize, alignEnd, onEmpty) { action ->
                 GlasmioIconButton(
@@ -332,7 +331,6 @@ private fun TopBarGlassTheme(
     backdrop: Backdrop,
     accent: Color,
     foreground: Color?,
-    adaptiveForeground: Boolean,
     symbolTypeface: Typeface?,
     content: @Composable () -> Unit,
 ) {
@@ -341,7 +339,7 @@ private fun TopBarGlassTheme(
         val defaults = defaultGlassColors(dark, accent)
         if (foreground == null) defaults else defaults.copy(content = foreground)
     }
-    val appearance = remember(adaptiveForeground) { GlassAppearance(adaptiveColorScheme = adaptiveForeground) }
+    val appearance = remember { GlassAppearance() }
     CompositionLocalProvider(LocalGlasmioDisplayCutoutFixEnabled provides false) {
         GlasmioTheme(isDark = dark, colors = colors, appearance = appearance) {
             GlasmioBackdropProvider(backdrop) {

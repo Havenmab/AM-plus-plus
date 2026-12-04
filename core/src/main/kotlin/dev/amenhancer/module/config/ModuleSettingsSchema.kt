@@ -39,6 +39,7 @@ object ModuleSettingsSchema {
         // The fork's own percent scales had no upstream counterpart; the typography offsets own
         // lyric sizing now, so an upgrading store keeps neither key.
         KEY_GLASS_ADAPTIVE_FOREGROUND,
+        KEY_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
         KEY_LYRICS_FONT_SCALE_PERCENT,
         KEY_LYRICS_LINE_SPACING_SCALE_PERCENT,
     )
@@ -75,11 +76,6 @@ object ModuleSettingsSchema {
                     ModuleSettings.MIN_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP,
                     ModuleSettings.MAX_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP,
                 ) ?: EnhancementDefaults.GLASS_BOTTOM_DP,
-            phoneLiquidGlassPanelBlurDp = values.number(KEY_PHONE_LIQUID_GLASS_PANEL_BLUR_DP)
-                ?.coerceIn(
-                    ModuleSettings.MIN_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
-                    ModuleSettings.MAX_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
-                ) ?: EnhancementDefaults.GLASS_PANEL_BLUR_DP.toInt(),
             phoneLiquidGlassCollapseEnabled = values.boolean(
                 KEY_PHONE_LIQUID_GLASS_COLLAPSE,
                 default = true,
@@ -264,10 +260,6 @@ object ModuleSettingsSchema {
             KEY_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP to
                 ModuleSettings.normalizePhoneLiquidGlassBottomGapDp(
                     settings.phoneLiquidGlassBottomGapDp,
-                ),
-            KEY_PHONE_LIQUID_GLASS_PANEL_BLUR_DP to
-                ModuleSettings.normalizePhoneLiquidGlassPanelBlurDp(
-                    settings.phoneLiquidGlassPanelBlurDp,
                 ),
             KEY_PHONE_LIQUID_GLASS_COLLAPSE to settings.phoneLiquidGlassCollapseEnabled,
             KEY_PHONE_LIQUID_GLASS_TABLET_COLLAPSE to settings.phoneLiquidGlassTabletCollapseEnabled,
@@ -730,7 +722,6 @@ object ModuleSettingsSchema {
         KEY_DISABLE_EDITORIAL_VIDEO_ON_TABLET,
         KEY_PHONE_LIQUID_GLASS,
         KEY_PHONE_LIQUID_GLASS_BOTTOM_GAP_DP,
-        KEY_PHONE_LIQUID_GLASS_PANEL_BLUR_DP,
         KEY_PHONE_LIQUID_GLASS_COLLAPSE,
         KEY_PHONE_LIQUID_GLASS_TABLET_COLLAPSE,
         KEY_PHONE_LIQUID_GLASS_COLLAPSE_REBOUND_PERCENT,

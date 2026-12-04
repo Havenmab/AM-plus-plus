@@ -175,8 +175,6 @@ enum class ModuleText(internal val english: String, internal val chinese: String
     LIQUID_GLASS_NAVIGATION_SUMMARY("Glass bottom bar and mini player on phones and landscape dual-pane tablets · Restart to apply", "为手机与开启平板双栏播放器的平板横屏的底栏和迷你播放器启用液态玻璃效果，需重开应用"),
     BOTTOM_BAR_HEIGHT("Bottom bar height", "底栏高度"),
     BOTTOM_BAR_HEIGHT_SUMMARY("Distance from the bottom of the screen", "底栏距屏幕底部的距离"),
-    BOTTOM_BAR_BLUR("Bottom bar background blur", "底栏背景模糊强度"),
-    BOTTOM_BAR_BLUR_SUMMARY("Applies to the bottom bar and mini player", "作用于底栏与迷你播放器"),
     BOTTOM_BAR_COLLAPSE("iOS bottom bar animation", "iOS 底栏动画"),
     BOTTOM_BAR_COLLAPSE_SUMMARY("Shrinks the bar while scrolling down; search detaches beside the mini player", "下滑页面时收起底栏，搜索键分离到迷你播放器右侧"),
     BOTTOM_BAR_ANIMATION_SETTINGS("Bottom bar animation", "底栏动画设置"),

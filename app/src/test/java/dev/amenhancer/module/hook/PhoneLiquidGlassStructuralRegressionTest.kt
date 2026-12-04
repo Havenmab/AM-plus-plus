@@ -66,15 +66,14 @@ class PhoneLiquidGlassStructuralRegressionTest {
         assertTrue(client.contains("valuesProvider"))
         assertFalse(settings.contains("手机 Liquid Glass"))
         assertTrue(settings.contains("phoneLiquidGlassEnabled = value"))
-        // The height/blur extras are add-ons of the liquid-glass toggle: their rows must
-        // stay gated behind it and their values must live in the settings model.
+        // The height extra is an add-on of the liquid-glass toggle: its row must stay gated
+        // behind it and its value must live in the settings model. Glasmio owns the blur, so
+        // there is no blur setting to assert any more.
         assertTrue(models.contains("val phoneLiquidGlassBottomGapDp: Int"))
-        assertTrue(models.contains("val phoneLiquidGlassPanelBlurDp: Int"))
         val interfacePage = settings.substringAfter("EmbeddedSettingsPage.INTERFACE -> {")
             .substringBefore("EmbeddedSettingsPage.TITLE_REGION ->")
         val glassRangeBranch = interfacePage.substringAfter("if (settings.phoneLiquidGlassEnabled)")
         assertTrue(glassRangeBranch.contains("ModuleText.BOTTOM_BAR_HEIGHT"))
-        assertTrue(glassRangeBranch.contains("ModuleText.BOTTOM_BAR_BLUR"))
         // The scroll collapse is the third add-on of the same toggle, so it lives in the same
         // gated block and its value lives in the settings model.
         assertTrue(models.contains("val phoneLiquidGlassCollapseEnabled: Boolean = true"))

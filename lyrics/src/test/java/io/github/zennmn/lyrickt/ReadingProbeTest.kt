@@ -27,6 +27,7 @@ class ReadingProbeTest {
                 append('\n')
             }
         }
-        throw AssertionError("PROBE\n" + report)
+        println("PROBE-BEGIN " + report.replace('\n', '|') + " PROBE-END")
+        throw AssertionError("probe")
     }
 }

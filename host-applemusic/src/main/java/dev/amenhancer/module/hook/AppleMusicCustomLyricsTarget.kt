@@ -359,7 +359,7 @@ internal class AppleMusicCustomLyricsTarget(
                 verifyPtr = parser::isValid,
                 readAdamId = parser::adamIdOf,
                 bindAdamId = parser::bindAdamId,
-                onReplacementPublished = { appleMusicId ->
+                onLookupSettled = { appleMusicId ->
                     mainHandler.post {
                         if (registration.isActive) {
                             resultBridge.onReplacementPublished(appleMusicId)
@@ -383,11 +383,6 @@ internal class AppleMusicCustomLyricsTarget(
                             refreshSession?.onSongChanged(id, cacheReady = false)
                             refreshSession?.markDownloaded(id)
                         }
-                    }
-                },
-                onLookupMiss = { id ->
-                    mainHandler.post {
-                        if (registration.isActive) resultBridge.onReplacementPublished(id)
                     }
                 },
             )
@@ -453,7 +448,7 @@ internal class AppleMusicCustomLyricsTarget(
             }
             val candidate = autoSession?.candidateFor(id)
             val waitingForSource = explicit == null && manual == null && automatic == null &&
-                (automaticPending || selectionPending && preferred != CustomLyricsSources.AM_NATIVE)
+                (native == null && automaticPending || selectionPending && preferred != CustomLyricsSources.AM_NATIVE)
             val nativeSelected = explicit?.source == CustomLyricsSources.AM_NATIVE ||
                 (explicit == null && manual == null && automatic == null && native != null && !waitingForSource)
             val base = explicit?.payload ?: manual ?: automatic ?: native.takeUnless { waitingForSource }
@@ -479,7 +474,7 @@ internal class AppleMusicCustomLyricsTarget(
                 (explicit != null || (playback?.manualEntry(id)?.enabled != true &&
                     !session.isMapped(id))) &&
                 metadata?.hasTranslation != true && (metadata == null || metadata.language == null || metadata.isForeign)
-            val enhanced = if (selectionPending) {
+            val enhanced = if (selectionPending || (automaticPending && nativeSelected)) {
                 llmSession?.pauseForSourceChange(id, raw)
             } else if (sourceSelected && base != null) {
                 llmSession?.onSelected(id)

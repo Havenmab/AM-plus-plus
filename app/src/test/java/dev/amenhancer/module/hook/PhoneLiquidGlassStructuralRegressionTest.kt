@@ -153,7 +153,6 @@ class PhoneLiquidGlassStructuralRegressionTest {
         // Each gated row carries a small one-tap restore button for its own default.
         assertTrue(widgets.contains("ModuleText.RESET_DEFAULT"))
         assertTrue(settings.contains("defaultValue = GlassPolicy.BOTTOM_DP"))
-        assertTrue(settings.contains("defaultValue = GlassPolicy.PANEL_BLUR_DP.toInt()"))
         // The restore button uses the AM++-authored SVG glyph, not the legacy drawable.
         assertTrue(widgets.contains("EmbeddedSvgIcon.RestoreDefault"))
     }

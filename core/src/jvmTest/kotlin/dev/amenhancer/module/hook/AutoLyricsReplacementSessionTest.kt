@@ -633,7 +633,6 @@ class AutoLyricsReplacementSessionTest {
         override fun execute(command: Runnable) {
             tasks.addLast { command.run() }
         }
-        fun runNext() = tasks.removeFirst().invoke()
         fun runAll() {
             while (tasks.isNotEmpty()) runNext()
         }

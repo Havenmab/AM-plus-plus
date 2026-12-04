@@ -1,12 +1,16 @@
 package io.github.zennmn.lyrickt
 
 import android.app.Activity
+import android.os.Looper
+import android.view.View
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /** Temporary probe: lays the real file out and prints the render decisions. */
 @RunWith(RobolectricTestRunner::class)
@@ -23,8 +27,13 @@ class ReadingProbeTest {
             host.get().setContentView(view)
             view.setSong(song, 33_000L)
             view.showAnnotations(translation = false, pronunciation = true)
-            view.layoutForTest()
-            println("AMPP-LAID-COUNT rows=" + (0 until view.childCount).size)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(680, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, 680, 1200)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
         }
         throw AssertionError("probe done")
     }

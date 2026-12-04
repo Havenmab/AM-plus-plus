@@ -396,11 +396,6 @@ internal class LyricInkView(
         isStatic = timing == "None"
         showTranslation = hasTranslation && translation
         showPronunciation = hasPronunciation && pronunciation
-        println(
-            "AMPP-BIND timing=" + timing + " hasPron=" + hasPronunciation + " showPron=" + showPronunciation +
-                " mainPron=[" + (line?.main?.pronunciation ?: "").take(14) + "]" +
-                " bgPron=[" + (line?.background?.pronunciation ?: "").take(14) + "]",
-        )
         lyricFontWeight = fontWeight
         this.backgroundAbove = backgroundAbove
         hasBackground = line?.background?.let { voice ->
@@ -966,27 +961,6 @@ internal class LyricInkView(
         }
     }
 
-    /** Spreads a voice-level reading across the voice's own timed span. */
-    private fun lineReadingTokens(source: List<LyricToken>, reading: String): List<LyricToken> {
-        if (reading.isBlank()) return emptyList()
-        val timed = source.filter { it.isTimed && it.text.isNotBlank() }
-        if (timed.isEmpty()) return emptyList()
-        val begin = timed.minOf { it.begin }
-        val end = timed.maxOf { it.end }
-        val length = reading.count { !isSpace(it) }
-        val unit = if (length > 0) (end - begin).toDouble() / length else 0.0
-        var offset = 0
-        return buildList {
-            for (part in wordAndSpace.findAll(reading)) {
-                val text = part.value
-                val from = begin + (offset * unit).roundToLong()
-                offset += text.count { !isSpace(it) }
-                val to = begin + (offset * unit).roundToLong()
-                add(LyricToken(from, to, text))
-            }
-        }
-    }
-
     private fun timedReadingTokens(source: List<LyricToken>): List<LyricToken> = buildList {
         for (token in source) {
             val reading = token.pronunciation
@@ -1061,32 +1035,25 @@ internal class LyricInkView(
     private fun addWordVoice(
         sourceTokens: List<LyricToken>, size: Float, backing: Boolean, duetRightAligned: Boolean?,
         x: Float, top: Float, available: Int, paired: Boolean, timed: Boolean,
-        lineReading: String = "",
     ): Float {
-        // A word-timed line can carry its reading only on the voice (Apple's TTML puts one
-        // x-roman on the paragraph) while its tokens hold none. That reading still needs a row.
-        val separateLineReading = timed && !paired && lineReading.isNotBlank()
         val tokens = amllAnimationTokens(sourceTokens, showReading = paired)
         val mainPaint = lyricPaint(size, mainWeight(backing))
-        val readingPaint = if (paired || separateLineReading) lyricPaint(resolvedPronunciationTextSize(backing), 700).apply {
+        val readingPaint = if (paired) lyricPaint(resolvedPronunciationTextSize(backing), 700).apply {
             letterSpacing = if (backing) LyricMotion.backgroundAnnotationTrackingEm else LyricMotion.mainAnnotationTrackingEm
         } else null
         val rubyPaint = if (tokens.any { it.ruby.isNotEmpty() }) lyricPaint(size * .5f, mainWeight(backing)) else null
-        val bottom = addWordRows(tokens, mainPaint, readingPaint.takeIf { paired }, rubyPaint, backing,
-            duetRightAligned, x, top, available, timed)
-        if (bottom != null && !separateLineReading) return bottom
+        val bottom = addWordRows(tokens, mainPaint, readingPaint, rubyPaint, backing, duetRightAligned,
+            x, top, available, timed)
+        if (bottom != null) return bottom
 
         // Both flows use the original voice's edge, even if its reading uses another script.
         val rightAligned = duetRightAligned
             ?: (Bidi(tokens.asText(), Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseLevel == 1)
-        val mainBottom = bottom ?: checkNotNull(addWordRows(
+        val mainBottom = checkNotNull(addWordRows(
             amllAnimationTokens(sourceTokens, showReading = false), mainPaint, null, rubyPaint, backing, rightAligned,
             x, top, available, timed,
         ))
-        val readingTokens = amllAnimationTokens(
-            timedReadingTokens(sourceTokens).ifEmpty { lineReadingTokens(sourceTokens, lineReading) },
-            showReading = false,
-        )
+        val readingTokens = amllAnimationTokens(timedReadingTokens(sourceTokens), showReading = false)
         val readingBottom = checkNotNull(addWordRows(
             readingTokens, checkNotNull(readingPaint), null, null, backing, rightAligned,
             x, mainBottom, available, timed, pronunciation = true,
@@ -1470,11 +1437,7 @@ internal class LyricInkView(
             val timed = isWord && hasTimed
             val paired = timed && showPronunciation && tokens.any { it.pronunciation.isNotBlank() }
             if (timed || tokens.any { it.ruby.isNotEmpty() }) {
-                y = addWordVoice(
-                    tokens, mainSize, backing, duetRightAligned, x, y, available, paired, timed,
-                    // The lane switch still owns the row: no reading when it is off.
-                    lineReading = if (showPronunciation) voice.pronunciation else "",
-                )
+                y = addWordVoice(tokens, mainSize, backing, duetRightAligned, x, y, available, paired, timed)
             } else {
                 addText(tokens.asText().ifBlank { plain }, mainSize, backing, mainWeight(backing),
                     rightAligned = rightAligned, balance = !isStatic)
@@ -1493,7 +1456,6 @@ internal class LyricInkView(
                 addText(voice.translation, size, backing,
                     annotationWeight, translation = true, rightAligned = rightAligned)
             }
-            println("AMPP-VOICE backing=" + backing + " isWord=" + isWord + " paired=" + paired + " showPron=" + showPronunciation + " pron=[" + voice.pronunciation.take(14) + "]")
             if (!paired && showPronunciation && voice.pronunciation.isNotBlank()) {
                 val size = resolvedPronunciationTextSize(backing)
                 if (isStatic) y += dp(staticAnnotationMargin)

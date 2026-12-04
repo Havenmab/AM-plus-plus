@@ -18,7 +18,6 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.testLogging { showStandardStreams = true } }
     }
 }
 

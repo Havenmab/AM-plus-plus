@@ -112,7 +112,7 @@ class CustomLyricsOnlineImporterTest {
         )
         // The reading lane survives the reformat: the component draws a line-level
         // reading, so importing must not strip it.
-        assertTrue(imported.ttml.contains("<transliteration xml:lang=\"ko-Latn\"><text for=\"L1\">R1</text>"))
+        assertTrue(imported.ttml.contains("<transliteration xml:lang=\"und-Latn\"><text for=\"L1\">R1</text>"))
         assertTrue(TtmlInputPolicy.isAcceptable(imported.ttml))
     }
 
